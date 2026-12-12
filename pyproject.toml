@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "opendenovo"
-version = "0.2.0"
+version = "0.3.0"
 description = "Unified open-source framework for structure-based, ligand-based, and hybrid de novo drug design."
 readme = "README.md"
 license = "Apache-2.0"
@@ -31,6 +31,10 @@ dependencies = [
 [project.optional-dependencies]
 sbdd = [
     "meeko>=0.5.0",
+]
+triage = [
+    "aizynthfinder>=4.0.0",
+    "plip>=2.3.0",
 ]
 dev = [
     "pytest>=8.0.0",

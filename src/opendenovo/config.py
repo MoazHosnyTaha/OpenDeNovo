@@ -102,6 +102,49 @@ class GeneratorConfig(BaseModel):
     reinvent_executable: str = "reinvent"
 
 
+class TriageConfig(BaseModel):
+    """Automated post-processing funnel: filters, GNINA/PLIP, AiZynthFinder, HTML."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Stage 1: Physicochemical, structural alert, SA, and Pareto filtering
+    filter_pains: bool = True
+    filter_brenk: bool = True
+    max_sa_score: float = Field(default=4.5, ge=1.0, le=10.0)
+    min_qed: float = Field(default=0.35, ge=0.0, le=1.0)
+    lipinski_max_violations: int = Field(default=1, ge=0, le=4)
+    veber_compliant: bool = True
+    pareto_objectives: list[str] = Field(
+        default_factory=lambda: ["raw_score", "qed", "neg_sa_score"]
+    )
+
+    # Stage 2: GNINA 1.3 CNN re-scoring and PLIP interaction fingerprinting
+    run_gnina: bool = False
+    gnina_executable: str = "gnina"
+    gnina_cnn_scoring: Literal["rescore", "refinement", "all", "none"] = "rescore"
+    gnina_mode: Literal["score_only", "minimize", "dock"] = "score_only"
+    gnina_min_cnn_score: float = Field(default=0.5, ge=0.0, le=1.0)
+    top_k_rescore: int = Field(default=50, ge=1)
+
+    run_plip: bool = False
+    plip_executable: str = "plip"
+    required_interactions: list[str] = Field(default_factory=list)
+
+    # Stage 3: AiZynthFinder retrosynthesis routing
+    run_retrosynthesis: bool = False
+    aizynth_executable: str = "aizynthcli"
+    aizynth_config_path: Path | None = None
+    aizynth_nproc: int = Field(default=4, ge=1)
+    aizynth_max_steps: int = Field(default=6, ge=1)
+    require_solved_route: bool = False
+    top_k_retrosynthesis: int = Field(default=25, ge=1)
+
+    # Stage 4: Exports and self-contained HTML dashboard
+    top_k_report: int = Field(default=25, ge=1)
+    export_sdf: bool = True
+    generate_html_report: bool = True
+
+
 class ScorerComponentConfig(BaseModel):
     """Configuration for one scoring plugin inside the composite reward."""
 
@@ -140,6 +183,7 @@ class PipelineConfig(BaseModel):
     generator: GeneratorConfig = Field(default_factory=GeneratorConfig)
     sbdd: SBDDConfig | None = None
     lbdd: LBDDConfig | None = None
+    triage: TriageConfig = Field(default_factory=TriageConfig)
     aggregation: Literal["weighted_sum", "geometric_mean"] = "weighted_sum"
     scoring: list[ScorerComponentConfig] = Field(min_length=1)
 

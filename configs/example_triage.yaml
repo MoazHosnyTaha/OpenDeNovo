@@ -1,0 +1,76 @@
+project_name: kinase_hybrid_triage_pilot
+output_dir: outputs/kinase_hybrid_triage_pilot
+mode: hybrid
+device: cuda
+n_jobs: 8
+random_seed: 42
+
+generator:
+  engine: reinvent4
+  generation_mode: denovo
+  batch_size: 64
+  n_steps: 200
+  learning_rate: 0.0001
+  scaffold_memory_limit: 5
+
+sbdd:
+  receptor_path: data/receptor_prepared.pdbqt
+  box_center: [12.4, -4.1, 18.9]
+  box_size: [22.0, 22.0, 22.0]
+  docking_engine: unidock
+  scoring_function: vina
+  search_mode: balance
+  exhaustiveness: 8
+  num_modes: 3
+
+lbdd:
+  reference_ligands_path: data/known_actives.sdf
+  shape_engine: roshambo
+  use_pharmacophore: true
+  train_qsar: false
+  scaffold_novelty_penalty: true
+
+triage:
+  filter_pains: true
+  filter_brenk: true
+  max_sa_score: 4.5
+  min_qed: 0.35
+  lipinski_max_violations: 1
+  veber_compliant: true
+  pareto_objectives: [raw_score, qed, neg_sa_score]
+  run_gnina: true
+  gnina_executable: gnina
+  gnina_cnn_scoring: rescore
+  gnina_mode: score_only
+  gnina_min_cnn_score: 0.55
+  top_k_rescore: 50
+  run_plip: true
+  plip_executable: plip
+  required_interactions: ["HBond:MET109"]
+  run_retrosynthesis: true
+  aizynth_executable: aizynthcli
+  aizynth_config_path: data/aizynth_config.yml
+  aizynth_nproc: 4
+  aizynth_max_steps: 6
+  require_solved_route: false
+  top_k_retrosynthesis: 25
+  top_k_report: 25
+  export_sdf: true
+  generate_html_report: true
+
+aggregation: geometric_mean
+scoring:
+  - name: unidock
+    weight: 0.45
+    transform: reverse_sigmoid
+    low: -12.0
+    high: -6.0
+  - name: roshambo
+    weight: 0.25
+    transform: identity
+  - name: scaffold_novelty
+    weight: 0.15
+    transform: identity
+  - name: qed
+    weight: 0.15
+    transform: identity
