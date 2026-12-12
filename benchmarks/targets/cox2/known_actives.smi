@@ -1,0 +1,6 @@
+# Curated selective COX-2 inhibitors (for LBDD reference & Murcko novelty)
+Cc1ccc(-c2cc(C(F)(F)F)nn2-c2ccc(S(N)(=O)=O)cc2)cc1 celecoxib
+CS(=O)(=O)c1ccc(C2=C(c3ccccc3)C(=O)OC2)cc1 rofecoxib
+Cc1ccc(-c2ncc(Cl)cc2-c2ccc(S(C)(=O)=O)cc2)cn1 etoricoxib
+Cc1onc(-c2ccccc2)c1-c1ccc(S(N)(=O)=O)cc1 valdecoxib
+Cc1cnc(NC(=O)C2=C(O)c3ccccc3S(=O)(=O)N2C)s1 meloxicam

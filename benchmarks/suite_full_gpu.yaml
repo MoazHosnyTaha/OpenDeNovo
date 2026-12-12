@@ -1,0 +1,30 @@
+suite_name: opendenovo_jcheminf_full_benchmark
+output_dir: results/full_gpu_benchmark
+seeds: [42, 137, 2026]
+run_triage: true
+generate_figures: true
+
+targets:
+  - name: parp1
+    pdb_id: 5DS3
+    reference_actives_path: targets/parp1/known_actives.smi
+    modes:
+      sbdd: targets/parp1/sbdd.yaml
+      lbdd: targets/parp1/lbdd.yaml
+      hybrid: targets/parp1/hybrid.yaml
+
+  - name: cox2
+    pdb_id: 3LN1
+    reference_actives_path: targets/cox2/known_actives.smi
+    modes:
+      sbdd: targets/cox2/sbdd.yaml
+      lbdd: targets/cox2/lbdd.yaml
+      hybrid: targets/cox2/hybrid.yaml
+
+  - name: cdk2
+    pdb_id: 1AQ1
+    reference_actives_path: targets/cdk2/known_actives.smi
+    modes:
+      sbdd: targets/cdk2/sbdd.yaml
+      lbdd: targets/cdk2/lbdd.yaml
+      hybrid: targets/cdk2/hybrid.yaml

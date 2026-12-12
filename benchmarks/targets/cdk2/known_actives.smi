@@ -1,0 +1,6 @@
+# Curated CDK2/CDK kinase inhibitors (for LBDD reference & Murcko novelty)
+CC[C@H](CO)Nc1nc(NCc2ccccc2)c2ncn(C(C)C)c2n1 roscovitine
+CCc1cnn2c(NCc3ccc[n+]([O-])c3)cc(N3CCCC[C@H]3CCO)nc12 dinaciclib
+CN1CC[C@@H](O)[C@H](c2c(O)cc(O)c3c(=O)cc(-c4ccccc4Cl)oc23)C1 flavopiridol
+CC(=O)c1c(C)c2cnc(Nc3ccc(N4CCNCC4)cn3)nc2n(C2CCCC2)c1=O palbociclib
+CN1CCN(c2ccc(Nc3ncc4c(n3)N(C)c3ccccc3C(=O)N4C)cc2)CC1 milciclib

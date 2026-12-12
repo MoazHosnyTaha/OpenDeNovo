@@ -1,0 +1,6 @@
+# Curated clinical PARP-1 inhibitors (for LBDD reference & Murcko novelty)
+O=C(c1cc(Cc2n[nH]c(=O)c3ccccc23)ccc1F)N1CCN(C(=O)C2CC2)CC1 olaparib
+CNCCc1ccc(-c2[nH]c3cc(F)cc4c(=O)[nH]ccc2c34)cc1 rucaparib
+NC(=O)c1cccc2cn(-c3ccc([C@H]4CCCNC4)cc3)nc12 niraparib
+Cn1ncnc1[C@@H]1c2n[nH]c(=O)c3cc(F)cc(c23)N[C@@H]1c1ccc(F)cc1 talazoparib
+C[C@@]1(c2nc3cccc(C(N)=O)c3[nH]2)CCCN1 veliparib
