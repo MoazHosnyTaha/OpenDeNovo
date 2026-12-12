@@ -21,3 +21,10 @@ env/
 
 # Pipeline outputs
 outputs/
+
+# Benchmark downloads, local overrides, and run outputs
+benchmarks/results/
+benchmarks/targets/*/*.pdb
+benchmarks/targets/*/*.pdbqt
+benchmarks/targets/*/*.sdf
+benchmarks/suite_gpu_smoke.yaml

@@ -1,5 +1,13 @@
 """OpenDeNovo: Unified open-source de novo drug design framework."""
 
+from opendenovo.benchmarking import (
+    BenchmarkRow,
+    BenchmarkRunner,
+    BenchmarkSuiteConfig,
+    BenchmarkTargetSpec,
+    generate_benchmark_figures,
+    load_benchmark_suite,
+)
 from opendenovo.config import DesignMode, PipelineConfig, TriageConfig, load_config
 from opendenovo.generators import (
     BaseGenerator,
@@ -42,6 +50,10 @@ __all__ = [
     "AiZynthFinderRunner",
     "BaseGenerator",
     "BaseScorer",
+    "BenchmarkRow",
+    "BenchmarkRunner",
+    "BenchmarkSuiteConfig",
+    "BenchmarkTargetSpec",
     "BricsGeneticGenerator",
     "CompositeScorer",
     "DesignMode",
@@ -71,7 +83,9 @@ __all__ = [
     "build_generator",
     "export_triaged_csv",
     "export_triaged_sdf",
+    "generate_benchmark_figures",
     "generate_html_report",
+    "load_benchmark_suite",
     "load_config",
 ]
-__version__ = "0.3.0"
+__version__ = "0.4.0"

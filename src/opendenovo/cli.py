@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import sys
 from pathlib import Path
 
 from rdkit import Chem
 
+from opendenovo.benchmarking import BenchmarkRunner, load_benchmark_suite
 from opendenovo.config import load_config
 from opendenovo.pipeline import PipelineRunner, build_composite_scorer
 from opendenovo.prep.molecule import MoleculePreparer
@@ -113,18 +115,37 @@ def _cmd_triage(
     return 0
 
 
+def _cmd_benchmark(suite_path: Path, out_dir: Path | None) -> int:
+    suite = load_benchmark_suite(suite_path)
+    runner = BenchmarkRunner(suite, base_dir=suite_path.resolve().parent)
+    result = runner.run(output_dir=out_dir)
+    print(
+        f"[BENCHMARK] '{result['suite_name']}' | runs={result['num_runs']} | "
+        f"table={result['markdown_table_path']} | figures={len(result['figure_paths'])}"
+    )
+    return 0
+
+
 def _cmd_reinvent_score(config_path: Path) -> int:
     """REINVENT 4 ExternalProcess stdin->stdout JSON scoring bridge."""
     cfg = load_config(config_path)
     scorer = build_composite_scorer(cfg)
     smiles_list = [line.strip() for line in sys.stdin if line.strip()]
     result = scorer.score(smiles_list)
-    payload = {
-        "version": 1,
-        "payload": {
-            "predictions": [float(v) for v in result.normalized_scores.tolist()],
-        },
+    payload_body: dict[str, list[object]] = {
+        "predictions": [float(v) for v in result.normalized_scores.tolist()],
+        "opendenovo_smiles": smiles_list,
     }
+    comp_map = result.metadata.get("components", {})
+    for name, comp_res in sorted(comp_map.items()):
+        payload_body[f"{name}_norm"] = [
+            float(v) for v in comp_res.normalized_scores.tolist()
+        ]
+        payload_body[f"{name}_raw"] = [
+            float(v) if math.isfinite(float(v)) else ""
+            for v in comp_res.raw_scores.tolist()
+        ]
+    payload = {"version": 1, "payload": payload_body}
     print(json.dumps(payload))
     return 0
 
@@ -181,6 +202,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--out-dir", type=Path, default=None, help="Output triage directory."
     )
 
+    p_bench = sub.add_parser(
+        "benchmark",
+        help="Run multi-target SBDD vs. LBDD vs. Hybrid manuscript benchmark suite.",
+    )
+    p_bench.add_argument("suite", type=Path, help="Path to benchmark suite YAML file.")
+    p_bench.add_argument(
+        "--out-dir", type=Path, default=None, help="Optional output directory override."
+    )
+
     p_r4 = sub.add_parser(
         "reinvent-score",
         help="REINVENT 4 ExternalProcess JSON bridge reading SMILES from stdin.",
@@ -206,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_triage(
             args.molecules_csv, args.config, args.poses_dir, args.out_dir
         )
+    if args.command == "benchmark":
+        return _cmd_benchmark(args.suite, args.out_dir)
     if args.command == "reinvent-score":
         return _cmd_reinvent_score(args.config)
     return 1

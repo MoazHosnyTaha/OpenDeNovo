@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "opendenovo"
-version = "0.3.0"
+version = "0.4.0"
 description = "Unified open-source framework for structure-based, ligand-based, and hybrid de novo drug design."
 readme = "README.md"
 license = "Apache-2.0"
@@ -21,6 +21,7 @@ classifiers = [
 ]
 dependencies = [
     "dimorphite_dl>=2.0.0",
+    "matplotlib>=3.8.0",
     "numpy>=1.26.0",
     "pydantic>=2.7.0",
     "PyYAML>=6.0.1",

@@ -1,0 +1,62 @@
+project_name: parp1_hybrid_benchmark
+output_dir: outputs/parp1_hybrid
+mode: hybrid
+device: cuda
+n_jobs: 8
+random_seed: 42
+generator:
+  engine: reinvent4
+  generation_mode: denovo
+  batch_size: 64
+  n_steps: 150
+  learning_rate: 0.0001
+  scaffold_memory_limit: 5
+sbdd:
+  receptor_path: receptor_prepared.pdbqt
+  box_center:
+  - -2.541
+  - 39.662
+  - 14.108
+  box_size:
+  - 22.0
+  - 22.0
+  - 22.0
+  docking_engine: unidock
+  scoring_function: vina
+  search_mode: balance
+  exhaustiveness: 8
+  num_modes: 3
+lbdd:
+  reference_ligands_path: known_actives.sdf
+  shape_engine: roshambo
+  use_pharmacophore: true
+  train_qsar: false
+  scaffold_novelty_penalty: true
+triage:
+  filter_pains: true
+  filter_brenk: true
+  max_sa_score: 4.5
+  min_qed: 0.35
+  run_gnina: true
+  gnina_mode: dock
+  gnina_min_cnn_score: 0.5
+  top_k_rescore: 10
+  run_plip: false
+  run_retrosynthesis: false
+  top_k_report: 25
+aggregation: geometric_mean
+scoring:
+- name: unidock
+  weight: 0.45
+  transform: reverse_sigmoid
+  low: -12.0
+  high: -6.0
+- name: roshambo
+  weight: 0.25
+  transform: identity
+- name: scaffold_novelty
+  weight: 0.15
+  transform: identity
+- name: qed
+  weight: 0.15
+  transform: identity

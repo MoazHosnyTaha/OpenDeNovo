@@ -1,0 +1,26 @@
+suite_name: opendenovo_cpu_reviewer_demo
+output_dir: results/cpu_demo
+seeds: [42]
+run_triage: true
+generate_figures: true
+override_n_steps: 3
+override_batch_size: 10
+
+targets:
+  - name: parp1
+    pdb_id: 5DS3
+    reference_actives_path: targets/parp1/known_actives.smi
+    modes:
+      lbdd: targets/parp1/lbdd_cpu.yaml
+
+  - name: cox2
+    pdb_id: 3LN1
+    reference_actives_path: targets/cox2/known_actives.smi
+    modes:
+      lbdd: targets/cox2/lbdd_cpu.yaml
+
+  - name: cdk2
+    pdb_id: 1AQ1
+    reference_actives_path: targets/cdk2/known_actives.smi
+    modes:
+      lbdd: targets/cdk2/lbdd_cpu.yaml

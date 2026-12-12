@@ -96,6 +96,7 @@ class Reinvent4Generator(BaseGenerator):
             "weight = 1.0\n"
             f'params.executable = "{executable}"\n'
             f'params.args = "{args}"\n'
+            'params.property = "predictions"\n'
             f"# Expected CSV export: {summary_csv}\n"
         )
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from pathlib import Path
 
+import numpy as np
 from rdkit import Chem
 from rdkit.Chem import BRICS
 
@@ -200,10 +201,12 @@ class BricsGeneticGenerator(BaseGenerator):
             comp_results = scoring_result.metadata.get("components", {})
 
             for idx, smi in enumerate(batch):
-                comp_map = {
-                    comp_name: float(comp_res.normalized_scores[idx])
-                    for comp_name, comp_res in comp_results.items()
-                }
+                comp_map: dict[str, float] = {}
+                for comp_name, comp_res in comp_results.items():
+                    comp_map[comp_name] = float(comp_res.normalized_scores[idx])
+                    raw_val = float(comp_res.raw_scores[idx])
+                    if np.isfinite(raw_val):
+                        comp_map[f"{comp_name}_raw"] = raw_val
                 rec = GenerationRecord(
                     step=step,
                     smiles=smi,

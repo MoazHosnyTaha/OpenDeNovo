@@ -127,19 +127,47 @@ class GninaRescorer:
     def _run_gnina(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run(cmd, capture_output=True, text=True, check=False)
 
+    @staticmethod
+    def _strip_pdbqt_models(src: Path, dest: Path) -> Path:
+        """Extract only the first pose without MODEL/ENDMDL tags for GNINA."""
+        lines: list[str] = []
+        in_first_model = False
+        saw_model = False
+        for line in src.read_text(encoding="utf-8", errors="ignore").splitlines(
+            keepends=True
+        ):
+            tag = line.strip()
+            if tag.startswith("MODEL"):
+                if saw_model:
+                    break
+                saw_model = True
+                in_first_model = True
+                continue
+            if tag.startswith("ENDMDL"):
+                if in_first_model:
+                    break
+                continue
+            lines.append(line)
+        dest.write_text("".join(lines), encoding="utf-8")
+        return dest
+
     def _resolve_ligand_input(
         self,
         rec: TriagedMolecule,
         idx: int,
         work_dir: Path,
     ) -> Path | None:
-        if rec.pose_path and Path(rec.pose_path).is_file():
-            return Path(rec.pose_path)
-        if self.poses_dir is not None and self.poses_dir.is_dir():
-            for ext in ("_out.pdbqt", "_out.sdf", ".pdbqt", ".sdf"):
-                cand = self.poses_dir / f"lig_{idx:05d}{ext}"
-                if cand.is_file():
-                    return cand
+        if (
+            self.triage.gnina_mode != "dock"
+            and rec.pose_path
+            and Path(rec.pose_path).is_file()
+        ):
+            pose_file = Path(rec.pose_path)
+            if pose_file.suffix.lower() == ".pdbqt":
+                return self._strip_pdbqt_models(
+                    pose_file, work_dir / f"hit_{idx:05d}_model1.pdbqt"
+                )
+            return pose_file
 
         mol_3d = _embed_fallback_3d(rec.canonical_smiles, random_seed=self.random_seed)
         if mol_3d is None:
