@@ -63,8 +63,12 @@ class SBDDConfig(BaseModel):
     box_center: tuple[float, float, float]
     box_size: tuple[float, float, float] = (20.0, 20.0, 20.0)
     docking_engine: Literal["unidock", "gnina"] = "unidock"
+    scoring_function: Literal["vina", "vinardo", "ad4"] = "vina"
+    search_mode: Literal["fast", "balance", "detail"] = "balance"
     exhaustiveness: int = Field(default=8, ge=1)
     num_modes: int = Field(default=3, ge=1)
+    unidock_executable: str = "unidock"
+    obabel_executable: str = "obabel"
 
 
 class LBDDConfig(BaseModel):
@@ -76,20 +80,26 @@ class LBDDConfig(BaseModel):
     shape_engine: Literal["roshambo", "rdkit_shape"] = "roshambo"
     use_pharmacophore: bool = True
     train_qsar: bool = False
+    qsar_dataset_path: Path | None = None
     scaffold_novelty_penalty: bool = True
 
 
 class GeneratorConfig(BaseModel):
-    """Generative backbone configuration (Phase 2 integration target)."""
+    """Generative backbone configuration for REINVENT 4 and BRICS GA."""
 
     model_config = ConfigDict(extra="forbid")
 
     engine: Literal["reinvent4", "genetic_brics"] = "reinvent4"
     generation_mode: Literal["denovo", "libinvent", "linkinvent"] = "denovo"
     prior_model: Path | None = None
+    input_smiles_path: Path | None = None
+    seed_smiles: list[str] = Field(default_factory=list)
     batch_size: int = Field(default=64, ge=1)
     n_steps: int = Field(default=200, ge=1)
     learning_rate: float = Field(default=1e-4, gt=0.0)
+    mutation_rate: float = Field(default=0.35, ge=0.0, le=1.0)
+    scaffold_memory_limit: int = Field(default=5, ge=1)
+    reinvent_executable: str = "reinvent"
 
 
 class ScorerComponentConfig(BaseModel):

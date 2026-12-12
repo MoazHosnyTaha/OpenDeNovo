@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import json
+import sys
 from pathlib import Path
 
 from rdkit import Chem
 
 from opendenovo.config import load_config
+from opendenovo.pipeline import PipelineRunner, build_composite_scorer
 from opendenovo.prep.molecule import MoleculePreparer
+
+
+def _read_smiles_file(smiles_file: Path) -> list[str]:
+    return [
+        line.strip().split()[0]
+        for line in smiles_file.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
 
 
 def _cmd_validate_config(config_path: Path) -> int:
@@ -24,11 +36,7 @@ def _cmd_prep_ligands(smiles_file: Path, config_path: Path, out_sdf: Path) -> in
     cfg = load_config(config_path)
     preparer = MoleculePreparer(cfg.prep)
 
-    smiles_list = [
-        line.strip().split()[0]
-        for line in smiles_file.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
+    smiles_list = _read_smiles_file(smiles_file)
     results = preparer.prepare_batch(smiles_list)
 
     out_sdf.parent.mkdir(parents=True, exist_ok=True)
@@ -46,6 +54,60 @@ def _cmd_prep_ligands(smiles_file: Path, config_path: Path, out_sdf: Path) -> in
         f"Processed {len(results)} molecules: {passed} passed, "
         f"{written} 3D states saved to {out_sdf}"
     )
+    return 0
+
+
+def _cmd_score(smiles_file: Path, config_path: Path, out_csv: Path) -> int:
+    cfg = load_config(config_path)
+    scorer = build_composite_scorer(cfg)
+    smiles_list = _read_smiles_file(smiles_file)
+    result = scorer.score(smiles_list)
+
+    comp_map = result.metadata.get("components", {})
+    comp_names = sorted(comp_map)
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    with out_csv.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle, fieldnames=["smiles", "composite_score", *comp_names]
+        )
+        writer.writeheader()
+        for idx, smi in enumerate(smiles_list):
+            row = {
+                "smiles": smi,
+                "composite_score": round(float(result.normalized_scores[idx]), 6),
+            }
+            for name in comp_names:
+                row[name] = round(float(comp_map[name].normalized_scores[idx]), 6)
+            writer.writerow(row)
+
+    print(f"Scored {len(smiles_list)} molecules -> {out_csv}")
+    return 0
+
+
+def _cmd_run(config_path: Path) -> int:
+    cfg = load_config(config_path)
+    summary = PipelineRunner(cfg).run()
+    print(
+        f"[DONE] '{summary.project_name}' ({summary.mode}) | "
+        f"unique={summary.unique_count} | scaffolds={summary.unique_scaffolds} | "
+        f"best={summary.best_score:.4f} | IntDiv={summary.internal_diversity:.4f}"
+    )
+    return 0
+
+
+def _cmd_reinvent_score(config_path: Path) -> int:
+    """REINVENT 4 ExternalProcess stdin->stdout JSON scoring bridge."""
+    cfg = load_config(config_path)
+    scorer = build_composite_scorer(cfg)
+    smiles_list = [line.strip() for line in sys.stdin if line.strip()]
+    result = scorer.score(smiles_list)
+    payload = {
+        "version": 1,
+        "payload": {
+            "predictions": [float(v) for v in result.normalized_scores.tolist()],
+        },
+    }
+    print(json.dumps(payload))
     return 0
 
 
@@ -70,6 +132,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_prep.add_argument("--out", type=Path, required=True, help="Output 3D SDF path.")
 
+    p_score = sub.add_parser(
+        "score", help="Score a SMILES list with the configured CompositeScorer."
+    )
+    p_score.add_argument("smiles_file", type=Path, help="Input .smi file.")
+    p_score.add_argument(
+        "--config", type=Path, required=True, help="Master YAML config file."
+    )
+    p_score.add_argument("--out", type=Path, required=True, help="Output CSV path.")
+
+    p_run = sub.add_parser(
+        "run", help="Run automated SBDD, LBDD, or Hybrid de novo generation."
+    )
+    p_run.add_argument("config", type=Path, help="Master YAML config file.")
+
+    p_r4 = sub.add_parser(
+        "reinvent-score",
+        help="REINVENT 4 ExternalProcess JSON bridge reading SMILES from stdin.",
+    )
+    p_r4.add_argument(
+        "--config", type=Path, required=True, help="Master YAML config file."
+    )
+
     return parser
 
 
@@ -79,6 +163,12 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_validate_config(args.config)
     if args.command == "prep-ligands":
         return _cmd_prep_ligands(args.smiles_file, args.config, args.out)
+    if args.command == "score":
+        return _cmd_score(args.smiles_file, args.config, args.out)
+    if args.command == "run":
+        return _cmd_run(args.config)
+    if args.command == "reinvent-score":
+        return _cmd_reinvent_score(args.config)
     return 1
 
 
