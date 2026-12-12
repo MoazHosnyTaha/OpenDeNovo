@@ -1,0 +1,46 @@
+project_name: kinase_hybrid_pilot
+output_dir: outputs/kinase_hybrid_pilot
+mode: hybrid
+device: cuda
+n_jobs: 8
+random_seed: 42
+
+prep:
+  ph_min: 7.0
+  ph_max: 7.4
+  pka_precision: 1.0
+  max_variants: 1
+  filter_pains: true
+  mw_range: [180.0, 550.0]
+  logp_range: [-1.0, 5.5]
+  generate_3d: true
+  optimize_geometry: true
+  random_seed: 42
+
+generator:
+  engine: reinvent4
+  generation_mode: denovo
+  batch_size: 64
+  n_steps: 200
+  learning_rate: 0.0001
+
+sbdd:
+  receptor_path: data/receptor_prepared.pdbqt
+  box_center: [12.4, -4.1, 18.9]
+  box_size: [22.0, 22.0, 22.0]
+  docking_engine: unidock
+  exhaustiveness: 8
+  num_modes: 3
+
+lbdd:
+  reference_ligands_path: data/known_actives.sdf
+  shape_engine: roshambo
+  use_pharmacophore: true
+  train_qsar: false
+  scaffold_novelty_penalty: true
+
+aggregation: geometric_mean
+scoring:
+  - name: qed
+    weight: 0.25
+    transform: identity
