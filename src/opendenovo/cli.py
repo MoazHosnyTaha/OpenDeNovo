@@ -13,6 +13,7 @@ from rdkit import Chem
 from opendenovo.config import load_config
 from opendenovo.pipeline import PipelineRunner, build_composite_scorer
 from opendenovo.prep.molecule import MoleculePreparer
+from opendenovo.triage import TriageRunner
 
 
 def _read_smiles_file(smiles_file: Path) -> list[str]:
@@ -95,6 +96,23 @@ def _cmd_run(config_path: Path) -> int:
     return 0
 
 
+def _cmd_triage(
+    molecules_csv: Path,
+    config_path: Path,
+    poses_dir: Path | None,
+    out_dir: Path | None,
+) -> int:
+    cfg = load_config(config_path)
+    runner = TriageRunner(cfg, poses_dir=poses_dir)
+    summary, _ = runner.run(molecules_csv=molecules_csv, output_dir=out_dir)
+    print(
+        f"[TRIAGE] '{summary.project_name}' | unique={summary.unique_input_count} | "
+        f"stage1={summary.stage1_passed_count} | pareto1={summary.pareto_front1_count}"
+        f" | final={summary.final_passed_count} | report={summary.html_report_path}"
+    )
+    return 0
+
+
 def _cmd_reinvent_score(config_path: Path) -> int:
     """REINVENT 4 ExternalProcess stdin->stdout JSON scoring bridge."""
     cfg = load_config(config_path)
@@ -146,6 +164,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_run.add_argument("config", type=Path, help="Master YAML config file.")
 
+    p_triage = sub.add_parser(
+        "triage",
+        help="Run Stages 1-4 post-processing triage, retrosynthesis, and HTML report.",
+    )
+    p_triage.add_argument(
+        "molecules_csv", type=Path, help="Input generated_molecules.csv file."
+    )
+    p_triage.add_argument(
+        "--config", type=Path, required=True, help="Master YAML config file."
+    )
+    p_triage.add_argument(
+        "--poses-dir", type=Path, default=None, help="Optional docked poses directory."
+    )
+    p_triage.add_argument(
+        "--out-dir", type=Path, default=None, help="Output triage directory."
+    )
+
     p_r4 = sub.add_parser(
         "reinvent-score",
         help="REINVENT 4 ExternalProcess JSON bridge reading SMILES from stdin.",
@@ -167,6 +202,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_score(args.smiles_file, args.config, args.out)
     if args.command == "run":
         return _cmd_run(args.config)
+    if args.command == "triage":
+        return _cmd_triage(
+            args.molecules_csv, args.config, args.poses_dir, args.out_dir
+        )
     if args.command == "reinvent-score":
         return _cmd_reinvent_score(args.config)
     return 1
