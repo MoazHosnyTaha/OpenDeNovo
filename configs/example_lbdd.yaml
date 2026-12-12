@@ -1,0 +1,33 @@
+project_name: lbdd_scaffold_hop_pilot
+output_dir: outputs/lbdd_scaffold_hop_pilot
+mode: lbdd
+device: cpu
+n_jobs: 4
+random_seed: 42
+
+generator:
+  engine: genetic_brics
+  generation_mode: denovo
+  batch_size: 32
+  n_steps: 20
+  mutation_rate: 0.35
+  scaffold_memory_limit: 5
+
+lbdd:
+  reference_ligands_path: data/known_actives.sdf
+  shape_engine: roshambo
+  use_pharmacophore: true
+  train_qsar: false
+  scaffold_novelty_penalty: true
+
+aggregation: weighted_sum
+scoring:
+  - name: roshambo
+    weight: 0.50
+    transform: identity
+  - name: scaffold_novelty
+    weight: 0.30
+    transform: identity
+  - name: qed
+    weight: 0.20
+    transform: identity

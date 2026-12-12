@@ -1,4 +1,4 @@
-"""Standardized scoring plugin interface and registry."""
+"""Standardized scoring plugin interface, registry, and SBDD/LBDD scorers."""
 
 from opendenovo.scoring.base import (
     BaseScorer,
@@ -8,12 +8,24 @@ from opendenovo.scoring.base import (
     ScoringResult,
     transform_scores,
 )
+from opendenovo.scoring.lbdd import (
+    QSARScorer,
+    RDKitShapePharmacophoreScorer,
+    RoshamboScorer,
+    ScaffoldNoveltyScorer,
+)
+from opendenovo.scoring.sbdd import UniDockScorer
 
 __all__ = [
     "BaseScorer",
     "CompositeScorer",
     "QEDScorer",
+    "QSARScorer",
+    "RDKitShapePharmacophoreScorer",
+    "RoshamboScorer",
+    "ScaffoldNoveltyScorer",
     "ScorerRegistry",
     "ScoringResult",
+    "UniDockScorer",
     "transform_scores",
 ]

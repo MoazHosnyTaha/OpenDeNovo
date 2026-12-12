@@ -1,0 +1,35 @@
+project_name: sbdd_unidock_pilot
+output_dir: outputs/sbdd_unidock_pilot
+mode: sbdd
+device: cuda
+n_jobs: 8
+random_seed: 42
+
+generator:
+  engine: reinvent4
+  generation_mode: denovo
+  batch_size: 64
+  n_steps: 200
+  learning_rate: 0.0001
+  scaffold_memory_limit: 5
+
+sbdd:
+  receptor_path: data/receptor_prepared.pdbqt
+  box_center: [12.4, -4.1, 18.9]
+  box_size: [22.0, 22.0, 22.0]
+  docking_engine: unidock
+  scoring_function: vina
+  search_mode: balance
+  exhaustiveness: 8
+  num_modes: 3
+
+aggregation: geometric_mean
+scoring:
+  - name: unidock
+    weight: 0.75
+    transform: reverse_sigmoid
+    low: -12.0
+    high: -6.0
+  - name: qed
+    weight: 0.25
+    transform: identity
