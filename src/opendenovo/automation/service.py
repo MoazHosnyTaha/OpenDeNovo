@@ -32,9 +32,9 @@ from opendenovo.automation.models import (
     Decision,
 )
 from opendenovo.automation.presets import PRESETS
+from opendenovo.automation.stages import run_generation_stage, run_triage_stage
 from opendenovo.config import PipelineConfig, save_config
 from opendenovo.generators.genetic import DEFAULT_SEED_SMILES
-from opendenovo.pipeline import PipelineRunner
 from opendenovo.progress import CampaignCancelled, CancelToken
 from opendenovo.scoring.lbdd import _embed_3d_mol
 from opendenovo.scoring.sbdd import UniDockScorer
@@ -57,7 +57,6 @@ from opendenovo.structure.rcsb import (
     fetch_pdb_text,
     fetch_uniprot_ids,
 )
-from opendenovo.triage import TriageRunner
 
 logger = logging.getLogger(__name__)
 
@@ -628,6 +627,30 @@ class AutoDesigner:
         )
         return Path("outputs") / name
 
+    def prepare_target_only(self) -> PreparedTarget:
+        """Run only the structure step (download, site, receptor, co-crystal ligand).
+
+        Lets a front-end prepare a target on its own, without references, planning or
+        generation. Writes ``target/`` (and the event log) under the output folder.
+        """
+        self.out_dir = self._default_out_dir().resolve()
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self._log_handle = (self.out_dir / "events.jsonl").open("w", encoding="utf-8")
+        try:
+            if self._caps is None:
+                self._caps = detect_capabilities(
+                    self.request.executables, self.request.prior_model
+                )
+            target = self._stage_structure()
+            (self.out_dir / "target" / "target.json").write_text(
+                json.dumps(target.to_dict(), indent=2, default=str) + "\n",
+                encoding="utf-8",
+            )
+            return target
+        finally:
+            self._log_handle.close()
+            self._log_handle = None
+
     def plan_only(self) -> CampaignResult:
         """Run structure/reference preparation and planning, but no generation."""
         return self._execute(generate=False)
@@ -716,63 +739,9 @@ class AutoDesigner:
             self._log_handle = None
 
     def _run_generation(self, cfg: PipelineConfig, result: CampaignResult) -> None:
-        self._emit(
-            Stage.GENERATION, "start", f"Generating molecules ({cfg.generator.engine})"
-        )
-
-        def on_step(step: int, total: int) -> None:
-            self._emit(
-                Stage.GENERATION,
-                "progress",
-                f"Step {step}/{total}",
-                step / total,
-                step=step,
-                total=total,
-            )
-            self.cancel.raise_if_cancelled()
-
-        summary = PipelineRunner(cfg, on_step=on_step).run()
-        result.generation = {
-            "total_generated": summary.total_generated,
-            "unique_molecules": summary.unique_count,
-            "unique_scaffolds": summary.unique_scaffolds,
-            "validity": summary.validity,
-            "uniqueness": summary.uniqueness,
-            "internal_diversity": summary.internal_diversity,
-            "best_score": summary.best_score,
-            "mean_top10_score": summary.mean_top10_score,
-            "molecules_csv": summary.molecules_csv,
-        }
-        self._emit(
-            Stage.GENERATION,
-            "done",
-            f"{summary.unique_count} unique molecules, best score "
-            f"{summary.best_score:.3f}",
-            1.0,
-            summary=result.generation,
-        )
-        self._molecules_csv = Path(summary.molecules_csv)
+        self._molecules_csv = run_generation_stage(cfg, result, self._emit, self.cancel)
 
     def _run_triage(self, cfg: PipelineConfig, result: CampaignResult) -> None:
-        self._emit(Stage.TRIAGE, "start", "Filtering and ranking hits")
-        summary, _ = TriageRunner(cfg).run(
-            molecules_csv=self._molecules_csv, output_dir=self.out_dir / "triage"
-        )
-        result.triage = {
-            "stage1_passed": summary.stage1_passed_count,
-            "pareto_front1": summary.pareto_front1_count,
-            "final_passed": summary.final_passed_count,
-            "mean_qed": summary.mean_qed,
-            "mean_sa_score": summary.mean_sa_score,
-            "gnina_passed": summary.gnina_passed_count,
-            "plip_passed": summary.plip_passed_count,
-        }
-        result.report_html = summary.html_report_path
-        result.top_hits_csv = summary.csv_path
-        self._emit(
-            Stage.TRIAGE,
-            "done",
-            f"{summary.final_passed_count} hits passed all filters",
-            1.0,
-            summary=result.triage,
+        run_triage_stage(
+            cfg, result, self._emit, self._molecules_csv, self.out_dir / "triage"
         )

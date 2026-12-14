@@ -80,6 +80,8 @@ class CampaignResult(BaseModel):
     """Everything produced by a campaign; written to ``campaign.json``."""
 
     status: Literal["completed", "failed", "cancelled", "planned"]
+    #: "auto" for PDB-driven campaigns, "config" for runs of a YAML configuration.
+    kind: Literal["auto", "config"] = "auto"
     pdb_id: str
     output_dir: str
     request: dict[str, Any]
