@@ -82,6 +82,10 @@ def _docking_prep_config(config: PipelineConfig) -> MoleculePrepConfig:
     )
 
 
+#: Sub-directory of ``output_dir`` where docking poses are kept for triage.
+DOCKED_POSES_DIRNAME = "docked_poses"
+
+
 def build_composite_scorer(config: PipelineConfig) -> CompositeScorer:
     """Build CompositeScorer while injecting mode-level SBDD/LBDD paths."""
     enriched_components: list[tuple[Any, float]] = []
@@ -99,6 +103,11 @@ def build_composite_scorer(config: PipelineConfig) -> CompositeScorer:
             key = "rdkit_shape"
 
         if key == "unidock" and config.sbdd is not None:
+            # Keep each docked pose (named per molecule) so triage can rescore the
+            # real pose rather than an arbitrary conformer.
+            params.setdefault(
+                "keep_poses_dir", str(config.output_dir / DOCKED_POSES_DIRNAME)
+            )
             params.setdefault("receptor_path", config.sbdd.receptor_path)
             params.setdefault("box_center", config.sbdd.box_center)
             params.setdefault("box_size", config.sbdd.box_size)

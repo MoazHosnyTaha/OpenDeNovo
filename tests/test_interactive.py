@@ -33,6 +33,7 @@ def test_interactive_wizard_single_lbdd_save_only(tmp_path: Path) -> None:
             "0.5",  # weight.roshambo
             "0.3",  # weight.scaffold_novelty
             "0.2",  # weight.qed
+            "0.15",  # weight.sa_score
             "y",  # filter_pains
             "y",  # filter_brenk
             "4.5",  # max_sa_score
@@ -148,6 +149,8 @@ def test_every_shape_engine_menu_option_yields_a_valid_runnable_config(
     assert InteractiveWizard(console=_quiet(), input_fn=scripted(ov)).run() == 0
     cfg = load_config(tmp_path / "wizard.yaml")
     assert cfg.lbdd is not None and cfg.lbdd.shape_engine == shape_engine
+    sa = next(c for c in cfg.scoring if c.name == "sa_score")
+    assert sa.weight == 0.15 and sa.transform == "reverse_sigmoid"
     assert (
         shape_engine in {s.name for s in cfg.scoring} or shape_engine == "rdkit_shape"
     )

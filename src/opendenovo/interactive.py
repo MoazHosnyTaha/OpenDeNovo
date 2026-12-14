@@ -805,6 +805,26 @@ class InteractiveWizard:
                 {"name": "qed", "weight": w_qed, "transform": "identity"},
             ]
 
+        # Synthetic accessibility keeps the optimiser away from molecules that the
+        # triage SA filter would reject anyway (same objective as `opendenovo auto`).
+        w_sa = self.ask_float(
+            "weight.sa_score",
+            "Relative weight for synthetic accessibility (SA score, lower is easier).",
+            "0.15. Prevents hard-to-make molecules from dominating the ranking.",
+            default=0.15,
+            min_val=_MIN_WEIGHT,
+            max_val=10.0,
+        )
+        scoring_list.append(
+            {
+                "name": "sa_score",
+                "weight": w_sa,
+                "transform": "reverse_sigmoid",
+                "low": 2.0,
+                "high": 7.0,
+            }
+        )
+
         # Step 7: Post-Processing Triage
         self._section(
             7,
