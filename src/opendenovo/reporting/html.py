@@ -14,6 +14,8 @@ from rdkit.Chem import AllChem, rdFingerprintGenerator
 from rdkit.Chem.Draw import rdMolDraw2D
 from sklearn.decomposition import PCA
 
+from opendenovo.poses import pose_energy, pose_to_mol
+
 if TYPE_CHECKING:
     from opendenovo.triage.filters import TriagedMolecule
 
@@ -220,6 +222,10 @@ def _scatter_svg(
     return "\n".join(parts)
 
 
+def _fmt(value: float | None) -> str | float:
+    return "" if value is None else round(value, 3)
+
+
 def export_triaged_csv(records: Sequence[TriagedMolecule], path: Path) -> None:
     """Export all triaged molecules with Stage 1-3 annotations to CSV."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -231,6 +237,8 @@ def export_triaged_csv(records: Sequence[TriagedMolecule], path: Path) -> None:
         "passed_all",
         "passed_stage1",
         "rejection_reason",
+        "docking_affinity",
+        "pose_path",
         "qed",
         "sa_score",
         "mw",
@@ -268,6 +276,8 @@ def export_triaged_csv(records: Sequence[TriagedMolecule], path: Path) -> None:
                     "passed_all": rec.passed_all,
                     "passed_stage1": rec.passed_stage1,
                     "rejection_reason": rec.rejection_reason or "",
+                    "docking_affinity": _fmt(docking_affinity(rec)),
+                    "pose_path": rec.pose_path or "",
                     "qed": rec.qed,
                     "sa_score": rec.sa_score,
                     "mw": rec.mw,
@@ -297,17 +307,12 @@ def export_triaged_csv(records: Sequence[TriagedMolecule], path: Path) -> None:
             )
 
 
-def _load_pose_mol(pose_path: str | None) -> Chem.Mol | None:
-    if not pose_path:
-        return None
-    p = Path(pose_path)
-    if p.suffix.lower() != ".sdf" or not p.is_file():
-        return None
-    sup = Chem.SDMolSupplier(str(p), removeHs=False, sanitize=False)
-    for mol in sup:
-        if mol is not None:
-            return mol
-    return None
+def docking_affinity(rec: TriagedMolecule) -> float | None:
+    """Docking energy (kcal/mol): the scored value, else read from the pose file."""
+    value = rec.component_scores.get("unidock_raw")
+    if value is not None:
+        return float(value)
+    return pose_energy(rec.pose_path)
 
 
 def export_triaged_sdf(
@@ -323,7 +328,8 @@ def export_triaged_sdf(
     written = 0
 
     for idx, rec in enumerate(passing):
-        mol = _load_pose_mol(rec.pose_path)
+        mol = pose_to_mol(rec.pose_path, rec.canonical_smiles)
+        pose_source = "docked" if mol is not None else "embedded"
         if mol is None:
             base = Chem.MolFromSmiles(rec.canonical_smiles)
             if base is None:
@@ -338,6 +344,10 @@ def export_triaged_sdf(
 
         mol.SetProp("_Name", f"OpenDeNovo_Hit_{idx + 1:03d}")
         mol.SetProp("Canonical_SMILES", rec.canonical_smiles)
+        mol.SetProp("Pose_Source", pose_source)  # docked pose vs. fresh conformer
+        affinity = docking_affinity(rec)
+        if affinity is not None:
+            mol.SetProp("Docking_Affinity_kcal_mol", f"{affinity:.3f}")
         mol.SetProp("Composite_Score", f"{rec.raw_score:.4f}")
         mol.SetProp("QED", f"{rec.qed:.4f}")
         mol.SetProp("SA_Score", f"{rec.sa_score:.4f}")
@@ -383,6 +393,11 @@ def generate_html_report(
         elif rec.pareto_rank is not None:
             badges.append(
                 f'<span class="badge badge-blue">Front {rec.pareto_rank}</span>'
+            )
+        affinity = docking_affinity(rec)
+        if affinity is not None:
+            badges.append(
+                f'<span class="badge badge-blue">Dock {affinity:.1f} kcal/mol</span>'
             )
         if rec.gnina_cnn_score is not None:
             badges.append(
