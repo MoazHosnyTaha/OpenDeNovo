@@ -62,7 +62,7 @@ class StatTile(QFrame):
 
 
 class Badge(QLabel):
-    """A small coloured pill: ``kind`` is good, warn, bad or muted."""
+    """A small coloured pill: ``kind`` is good, warn, bad, accent or muted."""
 
     def __init__(self, text: str = "", kind: str = "muted") -> None:
         super().__init__(text)
@@ -71,7 +71,9 @@ class Badge(QLabel):
 
     def set_kind(self, kind: str) -> None:
         p = current_palette()
-        colour = {"good": p.good, "warn": p.warn, "bad": p.bad}.get(kind, p.muted)
+        colour = {"good": p.good, "warn": p.warn, "bad": p.bad, "accent": p.accent}.get(
+            kind, p.muted
+        )
         self.setStyleSheet(
             f"background: transparent; color: {colour}; border: 1px solid {colour};"
             "border-radius: 9px; padding: 1px 9px; font-size: 11px; font-weight: 600;"

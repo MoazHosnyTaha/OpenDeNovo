@@ -328,6 +328,7 @@ class RunManager:
             import shutil
 
             shutil.rmtree(rec.output_dir, ignore_errors=True)
+        self._notify(rec)  # Listeners see a record that is no longer in the list.
 
     def wait(self, run_id: str, timeout: float | None = None) -> bool:
         """Wait until the run is no longer queued or running (for scripts and tests)."""
