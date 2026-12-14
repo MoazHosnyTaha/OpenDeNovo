@@ -25,10 +25,12 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from opendenovo.gui.figures_panel import FiguresPanel
 from opendenovo.gui.model import ConfigModel
 from opendenovo.service import depict_smiles, list_campaigns, load_hits, pose_molblock
 
@@ -131,8 +133,14 @@ class ResultsPage(QWidget):
             actions.addWidget(b)
         actions.addStretch(1)
         lv.addLayout(actions)
-        split.addWidget(lower)
-        split.setSizes([160, 480])
+        self.tabs = QTabWidget()
+        self.tabs.addTab(lower, "Hits")
+        self.figures = FiguresPanel()
+        self.tabs.addTab(self.figures, "Figures")
+        self._figures_for: str | None = None
+        self.tabs.currentChanged.connect(self._tab_changed)
+        split.addWidget(self.tabs)
+        split.setSizes([110, 560])
 
         self.report_btn.clicked.connect(self._open_report)
         self.folder_btn.clicked.connect(self._open_folder)
@@ -191,10 +199,24 @@ class ResultsPage(QWidget):
         row = self.campaigns.currentRow()
         return self._campaigns[row] if 0 <= row < len(self._campaigns) else None
 
+    def _tab_changed(self, _index: int = 0) -> None:
+        """Figures are drawn only when their tab is open (it takes a moment)."""
+        campaign = self._selected_campaign()
+        if (
+            self.tabs.currentWidget() is self.figures
+            and campaign is not None
+            and self._figures_for != campaign["path"]
+        ):
+            self._figures_for = campaign["path"]
+            self.figures.set_run(campaign["path"])
+
     def _campaign_selected(self) -> None:
         campaign = self._selected_campaign()
         self._hits = None
         self.hits.setRowCount(0)
+        self._figures_for = None
+        self.figures.set_run(None)
+        self._tab_changed()
         if campaign is None:
             return
         if campaign.get("status") == "failed" and campaign.get("error"):

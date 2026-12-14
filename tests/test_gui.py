@@ -914,3 +914,62 @@ def test_gui_launcher_is_wired_into_the_cli(monkeypatch: pytest.MonkeyPatch) -> 
     assert cli.main(["gui"]) == 0 and called == [[]]
     cfg = Path("x.yaml")
     assert cli.main(["gui", str(cfg)]) == 0 and called[-1] == [str(cfg)]
+
+
+# ---------------------------------------------------------------------- figures
+def _finished_run(tmp_path: Path) -> Path:
+    from opendenovo.service import run_config
+
+    data = _lbdd(tmp_path)
+    data["generator"]["n_steps"] = 4
+    run_config(data, None)
+    return tmp_path / "run"
+
+
+def test_figures_tab_lists_figures_previews_and_exports(
+    app: QApplication, tmp_path: Path
+) -> None:
+    folder = _finished_run(tmp_path)
+    page = ResultsPage(ConfigModel())
+    page.set_folder(tmp_path)
+    assert page.campaigns.rowCount() == 1
+    assert page.figures.data is None  # Nothing is drawn until the tab is opened.
+
+    page.tabs.setCurrentWidget(page.figures)
+    panel = page.figures
+    assert panel.data is not None and panel.data.folder == folder
+    ids = panel.available_ids()
+    assert {"score_progression", "funnel", "top_grid"} <= set(ids)
+    assert "docking_distribution" not in ids
+    assert panel.current == ids[0] and panel.preview.has_image()
+    assert panel.caption.text() and panel.save_btn.isEnabled()
+
+    panel.select("funnel")
+    assert panel.current == "funnel" and panel.title.text() == "Filter funnel"
+    out = panel.save_current(tmp_path / "f.png", dpi=100)
+    assert out.read_bytes().startswith(b"\x89PNG")
+    panel.format_box.setCurrentText("PDF")
+    assert not panel.dpi_box.isEnabled()
+    files = panel.export_everything(tmp_path / "all")
+    assert len(files) == len(ids) and all(f.suffix == ".pdf" for f in files)
+
+    # Greyed-out figures explain themselves.
+    unavailable = [
+        panel.listing.item(i)
+        for i in range(panel.listing.count())
+        if "n/a" in panel.listing.item(i).text()
+    ]
+    assert unavailable and "Not available" in unavailable[0].toolTip()
+
+
+def test_figures_tab_handles_a_folder_without_results(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from opendenovo.gui.figures_panel import FiguresPanel
+
+    panel = FiguresPanel()
+    panel.set_run(tmp_path)
+    assert panel.available_ids() == [] and not panel.save_btn.isEnabled()
+    assert not panel.export_all_btn.isEnabled()
+    panel.set_run(None)
+    assert "Choose a finished run" in panel.caption.text()
