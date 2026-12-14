@@ -77,6 +77,8 @@ _STYLE = {
 
 SINGLE = 3.4  # inches: one journal column
 DOUBLE = 7.0  # two columns
+TOP_POSES = 30  # hits whose poses feed the interaction figure
+MAX_RESIDUES = 20
 
 
 class FigureUnavailable(Exception):
@@ -617,6 +619,65 @@ def _docking_vs_properties(data: RunData) -> Figure:
     return fig
 
 
+def _interaction_frequency(data: RunData) -> Figure:
+    from opendenovo.interactions import KIND_LABELS, KINDS, analyze_pose, read_protein
+    from opendenovo.poses import pose_to_mol
+    from opendenovo.scoring.sbdd import find_pose
+    from opendenovo.service.viewer import find_receptor
+
+    receptor = find_receptor(data.folder)
+    _need(receptor is not None, "no protein structure (ligand-based run)")
+    assert receptor is not None
+    atoms = read_protein(receptor)
+    rows = [r for r in data.hits if r.get("passed_all")] or data.hits
+    counts: dict[str, Counter[str]] = {}
+    poses = 0
+    for row in rows[:TOP_POSES]:
+        pose = find_pose(data.folder / "docked_poses", row["canonical_smiles"])
+        mol = pose_to_mol(pose, row["canonical_smiles"]) if pose else None
+        if mol is None:
+            continue
+        poses += 1
+        seen = {(i.residue, i.kind) for i in analyze_pose(mol, atoms)}
+        for residue, kind in seen:
+            counts.setdefault(residue, Counter())[kind] += 1
+    _need(poses >= 3, "fewer than three docked poses were kept")
+    _need(bool(counts), "no interactions were found")
+
+    def number(residue: str) -> int:
+        return int("".join(c for c in residue if c.isdigit()) or 0)
+
+    top = sorted(counts, key=lambda r: -sum(counts[r].values()))[:MAX_RESIDUES]
+    top.sort(key=number)
+    matrix = np.array(
+        [[100.0 * counts[r][k] / poses for k in KINDS] for r in top], dtype=float
+    )
+    fig = Figure(figsize=(SINGLE * 1.15, 0.9 + 0.2 * len(top)))
+    ax = fig.add_subplot(1, 1, 1)
+    image = ax.imshow(matrix, aspect="auto", cmap="Blues", vmin=0, vmax=100)
+    ax.set_xticks(range(len(KINDS)))
+    ax.set_xticklabels([KIND_LABELS[k] for k in KINDS], rotation=30, ha="right")
+    ax.set_yticks(range(len(top)))
+    ax.set_yticklabels(top)
+    for i in range(matrix.shape[0]):
+        for j in range(matrix.shape[1]):
+            if matrix[i, j] > 0:
+                ax.text(
+                    j,
+                    i,
+                    f"{matrix[i, j]:.0f}",
+                    ha="center",
+                    va="center",
+                    fontsize=6,
+                    color="white" if matrix[i, j] > 55 else "black",
+                )
+    bar = fig.colorbar(image, ax=ax, fraction=0.06, pad=0.03)
+    bar.set_label(f"% of {poses} top poses")
+    ax.set_title("Interactions with the binding site", fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
 # ----------------------------------------------------------------------- catalogue
 _BUILDERS: dict[str, tuple[FigureSpec, Callable[[RunData], Figure]]] = {}
 
@@ -714,8 +775,21 @@ for _spec, _fn in (
         ),
         _docking_vs_properties,
     ),
+    (
+        FigureSpec(
+            "interaction_frequency",
+            "Binding-site interactions",
+            "How often each binding-site residue makes a hydrogen bond, hydrophobic contact, π-stack or salt bridge with the top docked poses.",
+        ),
+        _interaction_frequency,
+    ),
 ):
     _register(_spec, _fn)
+
+
+def _has_poses(data: RunData) -> bool:
+    poses = data.folder / "docked_poses"
+    return poses.is_dir() and any(poses.iterdir())
 
 
 def _why_not(figure_id: str, data: RunData) -> str | None:
@@ -746,6 +820,10 @@ def _why_not(figure_id: str, data: RunData) -> str | None:
         "docking_vs_properties": (
             len(docked) >= 8,
             "no docking energies (docking was not part of this run)",
+        ),
+        "interaction_frequency": (
+            _has_poses(data),
+            "no docked poses were kept (needs a docking run with a protein)",
         ),
     }
     ok, reason = checks.get(figure_id, (True, ""))

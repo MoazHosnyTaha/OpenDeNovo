@@ -114,10 +114,12 @@ def test_every_figure_is_made_when_the_run_has_docking(
     data = load_run_data(folder)
     assert data.redock == -8.4 and len(data.docked()) == len(data.hits)
     catalogue = figure_catalogue(data)
-    assert len(catalogue) == 11
-    missing = [(s.id, why) for s, why in catalogue if why is not None]
-    assert not missing, missing
-    for spec, _ in catalogue:
+    assert len(catalogue) == 12
+    missing = [s.id for s, why in catalogue if why is not None]
+    assert missing == ["interaction_frequency"]  # Needs saved poses and a protein.
+    for spec, why in catalogue:
+        if why is not None:
+            continue
         fig = make_figure(spec.id, data)
         png = render_png(fig, dpi=60)
         assert png.startswith(b"\x89PNG"), spec.id

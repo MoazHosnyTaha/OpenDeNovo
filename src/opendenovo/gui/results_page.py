@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from opendenovo.gui.figures_panel import FiguresPanel
 from opendenovo.gui.model import ConfigModel
+from opendenovo.gui.viewer3d import Viewer3D
 from opendenovo.service import depict_smiles, list_campaigns, load_hits, pose_molblock
 
 _ICON_W, _ICON_H = 190, 120
@@ -137,7 +138,10 @@ class ResultsPage(QWidget):
         self.tabs.addTab(lower, "Hits")
         self.figures = FiguresPanel()
         self.tabs.addTab(self.figures, "Figures")
+        self.viewer = Viewer3D()
+        self.tabs.addTab(self.viewer, "3D viewer")
         self._figures_for: str | None = None
+        self._viewer_for: str | None = None
         self.tabs.currentChanged.connect(self._tab_changed)
         split.addWidget(self.tabs)
         split.setSizes([110, 560])
@@ -203,6 +207,13 @@ class ResultsPage(QWidget):
         """Figures are drawn only when their tab is open (it takes a moment)."""
         campaign = self._selected_campaign()
         if (
+            self.tabs.currentWidget() is self.viewer
+            and campaign is not None
+            and self._viewer_for != campaign["path"]
+        ):
+            self._viewer_for = campaign["path"]
+            self.viewer.set_run(campaign["path"])
+        if (
             self.tabs.currentWidget() is self.figures
             and campaign is not None
             and self._figures_for != campaign["path"]
@@ -215,7 +226,9 @@ class ResultsPage(QWidget):
         self._hits = None
         self.hits.setRowCount(0)
         self._figures_for = None
+        self._viewer_for = None
         self.figures.set_run(None)
+        self.viewer.set_run(None)
         self._tab_changed()
         if campaign is None:
             return
