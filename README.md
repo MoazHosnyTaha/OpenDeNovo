@@ -100,6 +100,12 @@ result.to_dict()                         # JSON-serialisable; also in campaign.j
   references → plan → generation → triage → done.
 * **Cancellation**: cooperative via `CancelToken`; recorded as `status: "cancelled"`.
 * **Errors**: `AutoError` / `StructureError` carry user-facing messages.
+* **Desktop app**: `pip install "opendenovo[gui]"` then `opendenovo gui [config.yaml]`.
+  Enter a PDB ID and press *Auto-suggest settings*; every setting of all three
+  workflows (structure-based, ligand-based, hybrid) is then a form field with help,
+  units and live validation, scoring objectives are editable, runs show progress and
+  have a Stop button, and finished campaigns open as a table of structures, scores and
+  docked poses. Configurations open and save as the same YAML the CLI uses.
 * **Full control panel API** (`opendenovo.service`): `config_form_schema()` (every
   setting with label, help, unit, group, bounds, advanced flag and per-mode sections),
   `default_config(mode)`, `validate_config(data)` (errors by field path, never raises),

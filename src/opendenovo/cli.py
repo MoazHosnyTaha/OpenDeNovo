@@ -144,6 +144,19 @@ def _cmd_wizard() -> int:
     return InteractiveWizard().run()
 
 
+def _cmd_gui(config: Path | None) -> int:
+    try:
+        from opendenovo.gui import main as gui_main
+    except ImportError:
+        print(
+            "The desktop app needs PySide6. Install it with:\n"
+            "    pip install 'opendenovo[gui]'",
+            file=sys.stderr,
+        )
+        return 1
+    return gui_main([str(config)] if config else [])
+
+
 def _cmd_auto(args: argparse.Namespace) -> int:
     """PDB ID (or file) in, triaged hits out. ``--json`` streams machine events."""
     if args.list_sites:
@@ -335,6 +348,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Emit JSON-lines events (for GUIs)."
     )
 
+    p_gui = sub.add_parser(
+        "gui", help="Open the desktop app (needs: pip install 'opendenovo[gui]')."
+    )
+    p_gui.add_argument(
+        "config", nargs="?", type=Path, help="Optional configuration to open."
+    )
     sub.add_parser(
         "doctor", help="Report detected tools/hardware and what they unlock."
     )
@@ -444,6 +463,8 @@ def main(argv: list[str] | None = None) -> int:
 def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "auto":
         return _cmd_auto(args)
+    if args.command == "gui":
+        return _cmd_gui(args.config)
     if args.command == "doctor":
         return _cmd_doctor()
     if args.command in {"wizard", "interactive"}:
