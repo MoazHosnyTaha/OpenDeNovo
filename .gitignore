@@ -28,3 +28,6 @@ benchmarks/targets/*/*.pdb
 benchmarks/targets/*/*.pdbqt
 benchmarks/targets/*/*.sdf
 benchmarks/suite_gpu_smoke.yaml
+benchmarks/targets/*/*_local.yaml
+benchmarks/suite_local_gpu.yaml
+benchmarks/full_gpu_benchmark.log

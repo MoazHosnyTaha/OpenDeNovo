@@ -6,7 +6,7 @@ import random
 from pathlib import Path
 
 import numpy as np
-from rdkit import Chem
+from rdkit import Chem, rdBase
 from rdkit.Chem import BRICS
 
 from opendenovo.config import PipelineConfig
@@ -15,6 +15,7 @@ from opendenovo.generators.base import (
     DiversityFilter,
     GenerationRecord,
 )
+from opendenovo.progress import StepCallback
 from opendenovo.scoring.base import CompositeScorer
 
 DEFAULT_SEED_SMILES: tuple[str, ...] = (
@@ -65,7 +66,8 @@ def _mutate_smiles(smiles: str, rng: random.Random) -> str | None:
 
     try:
         out = rw.GetMol()
-        Chem.SanitizeMol(out)
+        with rdBase.BlockLogs():  # Invalid mutations are expected; keep logs clean.
+            Chem.SanitizeMol(out)
         return Chem.MolToSmiles(out, canonical=True)
     except Exception:
         return None
@@ -96,7 +98,8 @@ def _recombine_brics(
     builder = BRICS.BRICSBuild(subset)
     for mol in builder:
         try:
-            Chem.SanitizeMol(mol)
+            with rdBase.BlockLogs():
+                Chem.SanitizeMol(mol)
             smi = Chem.MolToSmiles(mol, canonical=True)
         except Exception:
             continue
@@ -174,6 +177,7 @@ class BricsGeneticGenerator(BaseGenerator):
         self,
         scorer: CompositeScorer,
         output_dir: Path,
+        on_step: StepCallback | None = None,
     ) -> list[GenerationRecord]:
         output_dir.mkdir(parents=True, exist_ok=True)
         population = self._load_initial_population()
@@ -228,5 +232,8 @@ class BricsGeneticGenerator(BaseGenerator):
                 ((sc, smi) for smi, sc in best_by_smi.items()),
                 reverse=True,
             )[: max(32, batch_size)]
+
+            if on_step is not None:
+                on_step(step, n_steps)
 
         return records

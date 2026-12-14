@@ -1,38 +1,132 @@
 # OpenDeNovo
 
-Unified, 100% open-source Python framework for **structure-based (SBDD)**, **ligand-based (LBDD)**, and **hybrid AI-driven** de novo drug design.
+Open-source Python framework for **structure-based (SBDD)**, **ligand-based (LBDD)** and
+**hybrid** de novo drug design, with a one-command automatic mode: *give it a PDB ID, get
+ranked candidate molecules*.
 
-## Phase 1 Foundation Included
+```bash
+opendenovo auto 1AQ1          # download CDK2 + staurosporine, prepare, generate, triage
+```
 
-- **Modern Python packaging (`pyproject.toml`)** targeting Python 3.11–3.12 with Apache-2.0 licensing.
-- **GitHub Actions CI (`.github/workflows/ci.yml`)** running Ruff linting, Black-compatible formatting checks, and `pytest` coverage across Python 3.11 and 3.12.
-- **Strict master YAML configuration (`opendenovo.config`)** built on Pydantic v2 with mode-aware validation (`sbdd`, `lbdd`, `hybrid`).
-- **Standardized scoring plugin API (`opendenovo.scoring.base`)** providing `BaseScorer`, `ScorerRegistry`, `CompositeScorer`, score normalization transforms (`identity`, `linear`, `sigmoid`, `reverse_sigmoid`), and built-in `QEDScorer`.
-- **Shared molecule preparation backbone (`opendenovo.prep.molecule`)** combining RDKit standardization, largest-fragment desalting, PAINS/physicochemical filtering, Dimorphite-DL v2 physiological protonation, and deterministic ETKDGv3 3D conformer generation with MMFF94s/UFF minimization.
-- **CLI entry point (`opendenovo`)** for config validation and ligand preparation to 3D SDF.
-
-## Quickstart
+## Install
 
 ```bash
 micromamba create -n opendenovo python=3.11 -y
 micromamba activate opendenovo
-
 pip install -e ".[dev]"
-ruff check src tests
-ruff format --check src tests
+opendenovo doctor             # what is installed, and which modes it unlocks
+```
+
+Only RDKit/Python packages are required. Everything else is optional and detected at run
+time; the automatic mode picks the best workflow your machine can actually run:
+
+| Tool | Unlocks |
+|---|---|
+| Open Babel (`obabel`) | receptor PDBQT preparation, ligand bond-order recovery |
+| Uni-Dock + CUDA GPU | docking: `sbdd` / `hybrid` modes |
+| REINVENT 4 + prior + GPU | RL generator (otherwise a CPU BRICS genetic algorithm) |
+| GNINA, PLIP, AiZynthFinder | triage re-docking, interaction profiling, retrosynthesis |
+
+## Automatic mode (`opendenovo auto`)
+
+```bash
+opendenovo auto 5DS3 --out runs/parp1                   # PDB ID, fully automatic
+opendenovo auto 3LN1 --ligand CEL:A --preset standard   # choose the binding site
+opendenovo auto my_complex.pdb --offline                # local file, no network
+opendenovo auto 1AQ1 --list-sites                       # inspect binding sites only
+opendenovo auto 1AQ1 --plan-only                        # prepare + plan, no generation
+```
+
+Pipeline, with every automatic choice recorded as a `Decision` (name, value, reason):
+
+1. **Capabilities**: detect GPU, Uni-Dock, Open Babel, GNINA, REINVENT, …
+2. **Structure**: fetch the PDB (cached), rank ligand sites by *protein contacts within
+   4.5 Å* (not atom count; cofactors such as HEM are deprioritised, additives/ions/glycans
+   ignored), choose the lining chains, build the docking box, clean the receptor
+   (waters, altlocs, MSE→MET), protonate to PDBQT at the requested pH.
+3. **References**: recover the co-crystal ligand with correct bond orders (RCSB chemical
+   component template, else Open Babel), fetch known actives from ChEMBL via UniProt
+   (pChEMBL ≥ 6.5, deduplicated, diverse subset), write generator seeds + shape references.
+4. **Plan**: *docking preflight* re-docks the co-crystal ligand to prove docking works and
+   to calibrate the score range. Mode (`sbdd`/`hybrid`/`lbdd`), generator (REINVENT 4 or
+   BRICS GA), scoring weights and run size are chosen from what works. If docking fails,
+   `auto` falls back to LBDD and says why; an explicitly requested `sbdd`/`hybrid` fails
+   loudly instead.
+5. **Generate** and 6. **Triage** (SA/PAINS/Brenk filters, Pareto ranking, optional GNINA,
+   PLIP, retrosynthesis) → HTML report.
+
+Presets: `quick` (minutes), `standard`, `thorough`. Override with `--steps/--batch`.
+
+### Output layout
+
+```
+runs/parp1/
+  campaign.json        # machine-readable result: status, decisions, paths, metrics
+  events.jsonl         # every progress event, one JSON object per line
+  config.yaml          # the exact config used (re-run with `opendenovo run`)
+  target/              # receptor_clean.pdb, receptor_prepared.pdbqt, cocrystal_ligand.sdf
+  references/          # known_actives.smi, generator_seeds.smi, shape_references.sdf
+  generation/          # generated_molecules.csv, run_summary.json
+  triage/              # triaged_hits.csv, triage_report.html
+```
+
+## Building a GUI on top
+
+The automatic mode is a UI-free service layer; the CLI is only one client of it.
+Nothing prints or prompts inside the service, so a desktop or web GUI can drive it directly.
+
+```python
+from opendenovo import AutoDesigner, AutoRequest, inspect_structure
+from opendenovo.progress import CancelToken
+
+AutoRequest.model_json_schema()          # JSON Schema = the settings form
+info = inspect_structure("1AQ1")         # chains, ligand sites, recommended site (site picker)
+
+cancel = CancelToken()                   # call cancel.cancel() from a Stop button
+designer = AutoDesigner(
+    AutoRequest(pdb="1AQ1", output_dir="runs/cdk2", preset="standard"),
+    on_event=lambda e: print(e.to_dict()),   # stage, status, message, fraction, overall, data
+    cancel=cancel,
+)
+result = designer.run()                  # raises CampaignCancelled if cancelled
+result.to_dict()                         # JSON-serialisable; also in campaign.json
+```
+
+* **Events**: `ProgressEvent(stage, status, message, fraction, overall, data)`; `overall` is
+  a monotonic 0–1 value for a single progress bar. Stages: capabilities → structure →
+  references → plan → generation → triage → done.
+* **Cancellation**: cooperative via `CancelToken`; recorded as `status: "cancelled"`.
+* **Errors**: `AutoError` / `StructureError` carry user-facing messages.
+* **Shell integration**: `opendenovo auto … --json` streams the events as JSON lines and ends
+  with `{"type": "result", …}`; `--list-sites --json` returns the site-picker payload;
+  `opendenovo doctor` reports capabilities.
+
+## Other commands
+
+```bash
+opendenovo wizard                         # interactive wizard (auto, single run, or benchmark)
+opendenovo validate-config configs/example_hybrid.yaml
+opendenovo run configs/example_lbdd.yaml  # classic YAML-driven run
+opendenovo triage configs/example_triage.yaml
+opendenovo benchmark benchmarks/suite_cpu_demo.yaml
+opendenovo prep-ligands input.smi --config configs/example_hybrid.yaml --out prepared.sdf
+```
+
+Errors are printed as `error: …` (exit code 2); `--debug` shows the traceback; Ctrl-C exits
+with 130. External tools run with timeouts (`sbdd.docking_timeout_seconds`,
+`generator.timeout_seconds`, `triage.tool_timeout_seconds`).
+
+## Development
+
+```bash
+ruff check src tests && ruff format --check src tests
 pytest --cov=opendenovo --cov-report=term-missing
 ```
 
-### CLI Examples
-
-```bash
-# Validate a master YAML configuration
-opendenovo validate-config configs/example_hybrid.yaml
-
-# Prepare SMILES into protonated 3D conformers (SDF)
-opendenovo prep-ligands input.smi --config configs/example_hybrid.yaml --out outputs/prepared.sdf
-```
+The version has a single source, `src/opendenovo/__init__.py`.
+Network-dependent code (RCSB, ChEMBL) is tested against a fake HTTP client; GPU, GNINA,
+PLIP, REINVENT and AiZynthFinder paths need those tools installed to be exercised for real.
 
 ## License
 
-Licensed under the Apache License, Version 2.0. See `LICENSE` for details.
+Apache License 2.0. See `LICENSE`.

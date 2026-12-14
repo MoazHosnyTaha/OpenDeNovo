@@ -226,3 +226,24 @@ class QEDScorer(BaseScorer):
             mol = Chem.MolFromSmiles(smi)
             scores.append(float(QED.qed(mol)) if mol is not None else np.nan)
         return np.asarray(scores, dtype=np.float64)
+
+
+@ScorerRegistry.register("sa_score")
+class SyntheticAccessibilityScorer(BaseScorer):
+    """Ertl & Schuffenhauer synthetic accessibility (1 = easy .. 10 = hard).
+
+    Use with ``reverse_sigmoid`` so easier-to-make molecules score higher; it makes
+    generation optimize the same property the triage funnel later filters on.
+    """
+
+    paradigm = "physchem"
+
+    def _score_batch(self, smiles_list: Sequence[str]) -> np.ndarray:
+        # Imported lazily: the triage package imports the scoring package's siblings.
+        from opendenovo.triage.filters import compute_sa_score
+
+        scores = []
+        for smi in smiles_list:
+            mol = Chem.MolFromSmiles(smi)
+            scores.append(compute_sa_score(mol) if mol is not None else np.nan)
+        return np.asarray(scores, dtype=np.float64)

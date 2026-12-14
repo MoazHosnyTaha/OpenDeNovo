@@ -1,5 +1,13 @@
 """OpenDeNovo: Unified open-source de novo drug design framework."""
 
+from opendenovo.automation import (
+    AutoDesigner,
+    AutoError,
+    AutoRequest,
+    CampaignResult,
+    ProgressEvent,
+    inspect_structure,
+)
 from opendenovo.benchmarking import (
     BenchmarkRow,
     BenchmarkRunner,
@@ -48,6 +56,12 @@ from opendenovo.triage import (
 
 __all__ = [
     "AiZynthFinderRunner",
+    "AutoDesigner",
+    "AutoError",
+    "AutoRequest",
+    "CampaignResult",
+    "ProgressEvent",
+    "inspect_structure",
     "BaseGenerator",
     "BaseScorer",
     "BenchmarkRow",
@@ -88,4 +102,4 @@ __all__ = [
     "load_benchmark_suite",
     "load_config",
 ]
-__version__ = "0.4.0"
+__version__ = "0.5.0"

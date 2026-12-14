@@ -6,6 +6,7 @@ from opendenovo.scoring.base import (
     QEDScorer,
     ScorerRegistry,
     ScoringResult,
+    SyntheticAccessibilityScorer,
     transform_scores,
 )
 from opendenovo.scoring.lbdd import (
@@ -26,6 +27,7 @@ __all__ = [
     "ScaffoldNoveltyScorer",
     "ScorerRegistry",
     "ScoringResult",
+    "SyntheticAccessibilityScorer",
     "UniDockScorer",
     "transform_scores",
 ]

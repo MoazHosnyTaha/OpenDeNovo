@@ -13,6 +13,7 @@ from pathlib import Path
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
+from opendenovo._proc import run_command
 from opendenovo.config import SBDDConfig, TriageConfig
 from opendenovo.triage.filters import TriagedMolecule
 
@@ -125,7 +126,7 @@ class GninaRescorer:
         return cmd
 
     def _run_gnina(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return run_command(cmd, timeout=self.triage.tool_timeout_seconds, label="GNINA")
 
     @staticmethod
     def _strip_pdbqt_models(src: Path, dest: Path) -> Path:
@@ -358,7 +359,7 @@ class PlipInteractionFilter:
             "-o",
             str(out_dir),
         ]
-        return subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return run_command(cmd, timeout=self.triage.tool_timeout_seconds, label="PLIP")
 
     def filter_interactions(self, records: Sequence[TriagedMolecule]) -> None:
         """Run PLIP on pose-bearing records and check required_interactions."""

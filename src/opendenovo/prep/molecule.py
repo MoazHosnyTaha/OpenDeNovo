@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 
 from dimorphite_dl import protonate_smiles
@@ -151,6 +153,44 @@ class MoleculePreparer:
         record.passed = True
         return record
 
-    def prepare_batch(self, smiles_list: Sequence[str]) -> list[PreparedMolecule]:
-        """Prepare a batch of SMILES strings sequentially."""
-        return [self.prepare(smi) for smi in smiles_list]
+    def prepare_batch(
+        self,
+        smiles_list: Sequence[str],
+        n_jobs: int = 1,
+    ) -> list[PreparedMolecule]:
+        """Prepare a batch of SMILES, optionally across ``n_jobs`` worker processes.
+
+        Results keep input order. Parallelism only kicks in for batches large enough
+        to amortize process start-up and silently falls back to sequential execution
+        if a pool cannot be created.
+        """
+        smiles = list(smiles_list)
+        workers = min(max(1, int(n_jobs)), len(smiles))
+        if workers <= 1 or len(smiles) < _PARALLEL_MIN_BATCH:
+            return [self.prepare(smi) for smi in smiles]
+        try:
+            with ProcessPoolExecutor(
+                max_workers=workers,
+                initializer=_init_worker,
+                initargs=(self.config,),
+            ) as pool:
+                chunk = max(1, len(smiles) // (workers * 4))
+                return list(pool.map(_prepare_in_worker, smiles, chunksize=chunk))
+        except (OSError, BrokenProcessPool, PermissionError):
+            return [self.prepare(smi) for smi in smiles]
+
+
+_PARALLEL_MIN_BATCH = 8
+_WORKER_PREPARER: MoleculePreparer | None = None
+
+
+def _init_worker(config: MoleculePrepConfig) -> None:
+    global _WORKER_PREPARER
+    # Keep SD-style properties (descriptors, input SMILES) when mols cross processes.
+    Chem.SetDefaultPickleProperties(Chem.PropertyPickleOptions.AllProps)
+    _WORKER_PREPARER = MoleculePreparer(config)
+
+
+def _prepare_in_worker(smiles: str) -> PreparedMolecule:
+    assert _WORKER_PREPARER is not None
+    return _WORKER_PREPARER.prepare(smiles)

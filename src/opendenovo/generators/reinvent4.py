@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import csv
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
+from opendenovo._proc import run_command
 from opendenovo.config import PipelineConfig, save_config
 from opendenovo.generators.base import (
     BaseGenerator,
     GenerationRecord,
     extract_murcko_scaffold,
 )
+from opendenovo.progress import StepCallback
 from opendenovo.scoring.base import CompositeScorer
 
 _MODE_TO_PRIOR = {
@@ -131,8 +132,11 @@ class Reinvent4Generator(BaseGenerator):
         self,
         scorer: CompositeScorer,
         output_dir: Path,
+        on_step: StepCallback | None = None,
     ) -> list[GenerationRecord]:
-        del scorer  # Evaluated live by REINVENT 4 via opendenovo reinvent-score.
+        # REINVENT 4 scores live through ``opendenovo reinvent-score`` in its own
+        # process and exposes no per-step hook, so ``on_step`` is not invoked.
+        del scorer, on_step
         output_dir.mkdir(parents=True, exist_ok=True)
         resolved_yaml = output_dir / "opendenovo_resolved.yaml"
         save_config(self.config, resolved_yaml)
@@ -153,11 +157,10 @@ class Reinvent4Generator(BaseGenerator):
             )
 
         log_path = output_dir / "reinvent4.log"
-        proc = subprocess.run(
+        proc = run_command(
             [reinvent_bin, "-l", str(log_path), str(toml_path)],
-            capture_output=True,
-            text=True,
-            check=False,
+            timeout=self.config.generator.timeout_seconds,
+            label="REINVENT 4",
         )
         if proc.returncode != 0:
             raise RuntimeError(

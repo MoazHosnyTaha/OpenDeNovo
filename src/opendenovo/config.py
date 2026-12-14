@@ -69,6 +69,7 @@ class SBDDConfig(BaseModel):
     num_modes: int = Field(default=3, ge=1)
     unidock_executable: str = "unidock"
     obabel_executable: str = "obabel"
+    docking_timeout_seconds: int = Field(default=3600, ge=0)
 
 
 class LBDDConfig(BaseModel):
@@ -100,6 +101,7 @@ class GeneratorConfig(BaseModel):
     mutation_rate: float = Field(default=0.35, ge=0.0, le=1.0)
     scaffold_memory_limit: int = Field(default=5, ge=1)
     reinvent_executable: str = "reinvent"
+    timeout_seconds: int | None = Field(default=None, ge=0)
 
 
 class TriageConfig(BaseModel):
@@ -125,6 +127,7 @@ class TriageConfig(BaseModel):
     gnina_mode: Literal["score_only", "minimize", "dock"] = "score_only"
     gnina_min_cnn_score: float = Field(default=0.5, ge=0.0, le=1.0)
     top_k_rescore: int = Field(default=50, ge=1)
+    tool_timeout_seconds: int = Field(default=3600, ge=0)
 
     run_plip: bool = False
     plip_executable: str = "plip"
