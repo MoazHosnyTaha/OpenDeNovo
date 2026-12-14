@@ -15,6 +15,7 @@ from opendenovo.service.results import (
     depict_smiles,
     list_campaigns,
     load_hits,
+    load_score_history,
     pose_molblock,
 )
 from opendenovo.service.runner import (
@@ -54,6 +55,7 @@ __all__ = [
     "inspect_structure",
     "list_campaigns",
     "load_hits",
+    "load_score_history",
     "pose_molblock",
     "prepare_structure",
     "run_config",

@@ -15,15 +15,28 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
-from opendenovo.gui import editors  # noqa: E402
-from opendenovo.gui.app import MainWindow  # noqa: E402
+from opendenovo.automation import Capabilities  # noqa: E402
+from opendenovo.gui import (
+    editors,  # noqa: E402
+    settings,  # noqa: E402
+)
+from opendenovo.gui.app import PAGES, MainWindow  # noqa: E402
+from opendenovo.gui.dashboard import DashboardPage  # noqa: E402
 from opendenovo.gui.forms import SectionForm  # noqa: E402
+from opendenovo.gui.icons import ICON_NAMES, make_pixmap  # noqa: E402
 from opendenovo.gui.jobs import JobRunner  # noqa: E402
 from opendenovo.gui.model import ConfigModel  # noqa: E402
 from opendenovo.gui.results_page import ResultsPage, svg_icon  # noqa: E402
 from opendenovo.gui.run_page import RunPage, blocking_problems  # noqa: E402
 from opendenovo.gui.scoring import ScoringPage  # noqa: E402
 from opendenovo.gui.target_page import TargetPage  # noqa: E402
+from opendenovo.gui.theme import (  # noqa: E402
+    DARK,
+    LIGHT,
+    ThemeManager,
+    current_palette,
+)
+from opendenovo.gui.widgets import LineChart  # noqa: E402
 from opendenovo.reporting.html import export_triaged_csv  # noqa: E402
 from opendenovo.service import (  # noqa: E402
     SuggestResult,
@@ -31,6 +44,16 @@ from opendenovo.service import (  # noqa: E402
     default_config,
 )
 from opendenovo.triage.filters import TriagedMolecule  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never read or write the user's real application settings."""
+    monkeypatch.setenv(
+        "OPENDENOVO_SETTINGS", str(tmp_path_factory.mktemp("qt") / "settings.ini")
+    )
 
 
 @pytest.fixture(scope="session")
@@ -240,17 +263,18 @@ def test_scoring_page_adds_removes_and_reports_errors(app: QApplication) -> None
 
 
 # --------------------------------------------------------------------- main app
-def test_main_window_navigation_mode_and_title(
+def test_main_window_editor_mode_and_title(
     app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     win = MainWindow()
+    ed = win.editor
     keys = ["target", "project", "prep", "sbdd", "lbdd", "generator", "triage"]
-    assert all(k in win._page_index for k in keys + ["scoring", "run", "results"])
-    assert win.nav.count() == 10
-    sbdd_item = win.nav.item(win._page_index["sbdd"])
-    lbdd_item = win.nav.item(win._page_index["lbdd"])
+    assert all(k in ed._page_index for k in keys + ["scoring"])
+    assert ed.nav.count() == 8
+    sbdd_item = ed.nav.item(ed._page_index["sbdd"])
+    lbdd_item = ed.nav.item(ed._page_index["lbdd"])
     assert sbdd_item.flags() & sbdd_item.flags().ItemIsEnabled
-    win.mode_box.setCurrentIndex(win.mode_box.findData("lbdd"))
+    ed.mode_box.setCurrentIndex(ed.mode_box.findData("lbdd"))
     assert win.model.mode == "lbdd"
     assert not (sbdd_item.flags() & sbdd_item.flags().ItemIsEnabled)
     assert lbdd_item.flags() & lbdd_item.flags().ItemIsEnabled
@@ -258,14 +282,14 @@ def test_main_window_navigation_mode_and_title(
 
     win.model.set("generator.n_steps", 0)
     assert "problem" in win._summary.text()
-    assert win.nav.item(win._page_index["generator"]).text().startswith("✖")
+    assert ed.nav.item(ed._page_index["generator"]).text().startswith("✖")
     win.model.set("generator.n_steps", 5)
-    assert not win.nav.item(win._page_index["generator"]).text().startswith("✖")
+    assert not ed.nav.item(ed._page_index["generator"]).text().startswith("✖")
 
     win.show()
-    mutation = win.forms["generator"].rows["generator.mutation_rate"][1]
+    mutation = ed.forms["generator"].rows["generator.mutation_rate"][1]
     assert mutation.isHidden()
-    win.advanced.setChecked(True)
+    ed.advanced.setChecked(True)
     assert not mutation.isHidden()
 
     saved = tmp_path / "c.yaml"
@@ -278,6 +302,135 @@ def test_main_window_navigation_mode_and_title(
     other.model.dirty = False
     win.close()
     other.close()
+
+
+def test_rail_navigates_between_pages_and_shows_one_active(app: QApplication) -> None:
+    win = MainWindow()
+    assert [k for k, _, _ in PAGES] == [
+        "dashboard",
+        "workflow",
+        "runs",
+        "results",
+        "report",
+        "about",
+    ]
+    assert win.stack.currentWidget() is win.dashboard
+    for key, _icon, _caption in PAGES:
+        win.buttons[key].click()
+        assert win.stack.currentWidget() is win.pages[key]
+        assert [b.isChecked() for b in win.buttons.values()].count(True) == 1
+        assert not win.buttons[key].icon().isNull()
+    win.model.dirty = False
+    win.close()
+
+
+def test_theme_toggle_restyles_and_is_remembered(app: QApplication) -> None:
+    win = MainWindow()
+    first = win.theme.name
+    flipped = "dark" if first == "light" else "light"
+    win.theme_button.click()
+    assert win.theme.name == flipped
+    assert current_palette().name == flipped
+    assert app.palette().color(app.palette().ColorRole.Window).name() == (
+        DARK.bg if flipped == "dark" else LIGHT.bg
+    )
+    assert "Light" in win.theme_button.text() or "Dark" in win.theme_button.text()
+    assert ThemeManager().name == flipped  # Reloaded from the settings file.
+    with pytest.raises(ValueError):
+        win.theme.set_theme("pink")
+    win.theme.set_theme("light")
+    win.model.dirty = False
+    win.close()
+
+
+def test_dashboard_shows_workspace_totals_chart_and_tools(
+    app: QApplication, tmp_path: Path
+) -> None:
+    settings.set_workspace(tmp_path)
+    camp = _make_campaign(tmp_path)
+    csv_file = camp / "generated_molecules.csv"
+    csv_file.write_text(
+        "step,smiles,canonical_smiles,scaffold,raw_score,penalized_score\n"
+        "1,C,C,,0.2,0.2\n1,CC,CC,,0.4,0.4\n2,CCC,CCC,,0.6,0.6\n"
+    )
+    page = DashboardPage()
+    assert page.t_runs.value.text() == "1" and page.t_mols.value.text() == "3"
+    assert page.t_hits.value.text() == "3"
+    assert "-9" in page.t_dock.value.text()  # docking energy from the hits table
+    assert page.chart.has_data() and "camp" in page.chart_card.title.text()
+
+    got: list[str] = []
+    page.open_campaign.connect(got.append)
+    page.quick_start.connect(got.append)
+    page.choose_workflow.connect(got.append)
+    page.pdb.setText("  1AQ1 ")
+    page._quick()
+    page.choose_workflow.emit("hybrid")
+    assert got == ["1AQ1", "hybrid"]
+
+    caps = Capabilities(
+        cuda=False,
+        gpu_name=None,
+        unidock=None,
+        obabel=None,
+        gnina=None,
+        plip=None,
+        aizynthcli=None,
+        reinvent=None,
+        reinvent_prior=None,
+        roshambo=False,
+    )
+    page.show_capabilities(caps)
+    assert "Uni-Dock and Open Babel" in page.system_note.text()
+    page.set_active_runs([{"name": "r1", "stage": "generation", "progress": 0.4}])
+    assert page.active_box.count() == 2
+    page.set_active_runs([])
+    assert page.active_box.count() == 1
+
+
+def test_dashboard_with_an_empty_workspace_does_not_fail(
+    app: QApplication, tmp_path: Path
+) -> None:
+    settings.set_workspace(tmp_path / "nothing-here")
+    page = DashboardPage()
+    assert page.t_runs.value.text() == "0" and not page.chart.has_data()
+    assert page.t_dock.value.text() == "–"
+
+
+def test_main_window_dashboard_actions_route_to_pages(app: QApplication) -> None:
+    win = MainWindow()
+    win.dashboard.quick_start.emit("1AQ1")
+    assert win.stack.currentWidget() is win.editor
+    assert win.editor.target_page.pdb.text() == "1AQ1"
+    win.dashboard.choose_workflow.emit("sbdd")
+    assert win.model.mode == "sbdd"
+    win.model.dirty = False
+    win.close()
+
+
+def test_icons_draw_for_every_name_and_reject_unknown(app: QApplication) -> None:
+    for name in ICON_NAMES:
+        pix = make_pixmap(name, "#ffffff", 48)
+        assert not pix.isNull() and pix.toImage().pixelColor(24, 24).alpha() >= 0
+        assert any(
+            pix.toImage().pixelColor(x, y).alpha() > 0
+            for x in range(0, 48, 2)
+            for y in range(0, 48, 2)
+        ), name
+    with pytest.raises(ValueError):
+        make_pixmap("nope", "#fff")
+
+
+def test_line_chart_accepts_series(app: QApplication) -> None:
+    chart = LineChart("t")
+    assert not chart.has_data()
+    chart.resize(300, 200)
+    chart.grab()
+    chart.set_series({"best": [0.1, 0.5, 0.4], "mean": [0.0, 0.2, 0.3], "empty": []})
+    assert chart.has_data() and "empty" not in chart._series
+    assert not chart.grab().isNull()
+    chart.set_series({"flat": [1.0, 1.0]})
+    assert not chart.grab().isNull()
 
 
 # -------------------------------------------------------------------------- run

@@ -172,6 +172,51 @@ def load_hits(
     }
 
 
+def _find_molecules_csv(campaign: Path) -> Path | None:
+    manifest = campaign / "campaign.json"
+    if manifest.is_file():
+        try:
+            recorded = (
+                json.loads(manifest.read_text(encoding="utf-8")).get("generation") or {}
+            ).get("molecules_csv")
+        except (OSError, ValueError):
+            recorded = None
+        if recorded and Path(recorded).is_file():
+            return Path(recorded)
+    for candidate in (
+        campaign / "generated_molecules.csv",
+        campaign / "generation" / "generated_molecules.csv",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def load_score_history(path: str | Path) -> dict[str, list[float]]:
+    """Per-step best and mean score of a campaign's generation (for progress charts).
+
+    Returns ``{"best": [...], "mean": [...]}`` indexed by step order; empty lists when
+    the generation table is missing.
+    """
+    csv_path = _find_molecules_csv(Path(path))
+    if csv_path is None:
+        return {"best": [], "mean": []}
+    by_step: dict[int, list[float]] = {}
+    with csv_path.open(encoding="utf-8", newline="") as handle:
+        for rec in csv.DictReader(handle):
+            try:
+                step = int(float(rec["step"]))
+                score = float(rec["raw_score"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            by_step.setdefault(step, []).append(score)
+    steps = sorted(by_step)
+    return {
+        "best": [max(by_step[s]) for s in steps],
+        "mean": [sum(by_step[s]) / len(by_step[s]) for s in steps],
+    }
+
+
 def depict_smiles(smiles: str, width: int = 230, height: int = 150) -> str:
     """2D structure drawing as SVG text (for table cells and cards)."""
     return mol_to_svg(smiles, width, height)
