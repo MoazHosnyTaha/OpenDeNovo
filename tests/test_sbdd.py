@@ -10,6 +10,7 @@ from opendenovo.scoring.sbdd import (
     UniDockScorer,
     parse_pdbqt_affinity,
     parse_sdf_affinity,
+    pose_key,
 )
 
 
@@ -94,7 +95,13 @@ def test_unidock_build_command_and_mocked_batch(
     assert res.normalized_scores[0] > 0.9
     assert res.normalized_scores[1] < 0.15
     assert res.normalized_scores[2] == 0.0
-    assert any(poses_dir.glob("*_out.pdbqt"))
+    # Poses are saved per molecule (not per batch index) and only for scored ones.
+    saved = sorted(p.suffix for p in poses_dir.iterdir())
+    assert saved == [".pdbqt", ".pdbqt"]
+    assert {p.stem for p in poses_dir.iterdir()} == {
+        pose_key("CC(=O)Oc1ccccc1C(=O)O"),
+        pose_key("CC(C)Cc1ccc(C(C)C(=O)O)cc1"),
+    }
 
 
 def test_unidock_missing_receptor_raises(tmp_path: Path) -> None:

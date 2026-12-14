@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import shutil
@@ -20,6 +21,33 @@ from opendenovo.prep.molecule import MoleculePreparer
 from opendenovo.scoring.base import BaseScorer, ScorerRegistry
 
 logger = logging.getLogger(__name__)
+
+POSE_SUFFIXES = (".pdbqt", ".sdf")
+
+
+def pose_key(smiles: str) -> str:
+    """Stable file stem identifying a molecule's saved docking pose.
+
+    Derived from the RDKit canonical SMILES so that the docking scorer (which
+    receives generator SMILES) and the triage stage (which holds canonical SMILES)
+    agree on the file name without any shared state.
+    """
+    mol = Chem.MolFromSmiles(smiles)
+    canonical = Chem.MolToSmiles(mol) if mol is not None else smiles
+    return hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def find_pose(poses_dir: str | Path | None, smiles: str) -> Path | None:
+    """Return the saved docking pose for ``smiles`` in ``poses_dir`` if present."""
+    if poses_dir is None:
+        return None
+    key = pose_key(smiles)
+    for suffix in POSE_SUFFIXES:
+        candidate = Path(poses_dir) / f"{key}{suffix}"
+        if candidate.is_file():
+            return candidate
+    return None
+
 
 _VINA_RESULT_RE = re.compile(r"REMARK\s+VINA\s+RESULT:\s*([+-]?\d+(?:\.\d+)?)")
 _SDF_SCORE_PROPS = (
@@ -241,27 +269,25 @@ class UniDockScorer(BaseScorer):
         """Execute Uni-Dock subprocess."""
         return run_command(cmd, timeout=self.timeout_seconds, label="Uni-Dock")
 
-    def _extract_energy(self, out_dir: Path, input_file: Path) -> float | None:
-        """Locate and parse Uni-Dock output file for a given input ligand."""
+    def _locate_output(
+        self, out_dir: Path, input_file: Path
+    ) -> tuple[Path, float] | None:
+        """Locate Uni-Dock's output for an input ligand and parse its best energy."""
         stem = input_file.stem
-        pdbqt_candidates = [
-            out_dir / f"{stem}_out.pdbqt",
-            out_dir / f"{stem}.pdbqt",
-        ]
-        for cand in pdbqt_candidates:
+        for cand in (out_dir / f"{stem}_out.pdbqt", out_dir / f"{stem}.pdbqt"):
             energy = parse_pdbqt_affinity(cand)
             if energy is not None:
-                return energy
-
-        sdf_candidates = [
-            out_dir / f"{stem}_out.sdf",
-            out_dir / f"{stem}.sdf",
-        ]
-        for cand in sdf_candidates:
+                return cand, energy
+        for cand in (out_dir / f"{stem}_out.sdf", out_dir / f"{stem}.sdf"):
             energy = parse_sdf_affinity(cand)
             if energy is not None:
-                return energy
+                return cand, energy
         return None
+
+    def _extract_energy(self, out_dir: Path, input_file: Path) -> float | None:
+        """Locate and parse Uni-Dock output file for a given input ligand."""
+        found = self._locate_output(out_dir, input_file)
+        return found[1] if found else None
 
     def _score_batch(self, smiles_list: Sequence[str]) -> np.ndarray:
         scores = np.full(len(smiles_list), np.nan, dtype=np.float64)
@@ -301,15 +327,25 @@ class UniDockScorer(BaseScorer):
                 logger.debug("Full Uni-Dock stderr:\n%s", proc.stderr)
                 return scores
 
-            for idx, lig_path in ligand_files.items():
-                energy = self._extract_energy(out_dir, lig_path)
-                if energy is not None:
-                    scores[idx] = energy
-
             if self.keep_poses_dir is not None:
                 self.keep_poses_dir.mkdir(parents=True, exist_ok=True)
-                for pose_file in out_dir.iterdir():
-                    if pose_file.is_file():
-                        shutil.copy2(pose_file, self.keep_poses_dir / pose_file.name)
+            for idx, lig_path in ligand_files.items():
+                found = self._locate_output(out_dir, lig_path)
+                if found is None:
+                    continue
+                pose_file, energy = found
+                scores[idx] = energy
+                if self.keep_poses_dir is not None:
+                    # Name by molecule, not by per-batch ligand index: batch indices
+                    # restart at 0 every call, so index-named poses overwrote each
+                    # other and could never be matched back to a molecule.
+                    dest = self.keep_poses_dir / (
+                        pose_key(smiles_list[idx]) + pose_file.suffix
+                    )
+                    for stale in POSE_SUFFIXES:  # Drop a pose in the other format.
+                        (self.keep_poses_dir / (dest.stem + stale)).unlink(
+                            missing_ok=True
+                        )
+                    shutil.copy2(pose_file, dest)
 
         return scores

@@ -15,6 +15,7 @@ from rdkit.Chem import AllChem
 
 from opendenovo._proc import run_command
 from opendenovo.config import SBDDConfig, TriageConfig
+from opendenovo.scoring.sbdd import find_pose
 from opendenovo.triage.filters import TriagedMolecule
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,24 @@ def parse_gnina_sdf(path: Path) -> tuple[float | None, float | None, float | Non
     return best_tuple
 
 
+def attach_poses(records: Sequence[TriagedMolecule], poses_dir: Path | None) -> int:
+    """Link each record to the Uni-Dock pose saved for that exact molecule.
+
+    Returns the number of newly linked records.
+    """
+    if poses_dir is None:
+        return 0
+    linked = 0
+    for rec in records:
+        if rec.pose_path:
+            continue
+        pose = find_pose(poses_dir, rec.canonical_smiles)
+        if pose is not None:
+            rec.pose_path = str(pose)
+            linked += 1
+    return linked
+
+
 class GninaRescorer:
     """Re-scores or re-docks top hits with GNINA 1.3 CNN scoring."""
 
@@ -81,8 +100,11 @@ class GninaRescorer:
         self.poses_dir = poses_dir
         self.random_seed = random_seed
 
-    def build_command(self, ligand_file: Path, out_sdf: Path) -> list[str]:
+    def build_command(
+        self, ligand_file: Path, out_sdf: Path, mode: str | None = None
+    ) -> list[str]:
         """Construct the GNINA 1.3 CLI command."""
+        mode = mode or self.triage.gnina_mode
         cmd = [
             self.triage.gnina_executable,
             "-r",
@@ -96,9 +118,9 @@ class GninaRescorer:
             "--seed",
             str(self.random_seed),
         ]
-        if self.triage.gnina_mode == "score_only":
+        if mode == "score_only":
             cmd.append("--score_only")
-        elif self.triage.gnina_mode == "minimize":
+        elif mode == "minimize":
             cmd.append("--minimize")
         else:
             cx, cy, cz = self.sbdd.box_center
@@ -157,18 +179,25 @@ class GninaRescorer:
         rec: TriagedMolecule,
         idx: int,
         work_dir: Path,
-    ) -> Path | None:
-        if (
-            self.triage.gnina_mode != "dock"
-            and rec.pose_path
-            and Path(rec.pose_path).is_file()
-        ):
+    ) -> tuple[Path, str] | None:
+        """Return ``(ligand_file, effective_mode)`` for one record.
+
+        ``score_only``/``minimize`` are only meaningful on a pose that already sits in
+        the pocket. Without a saved docking pose the freshly embedded conformer is at
+        an arbitrary location, so scoring it in place yields meaningless numbers;
+        those records are docked instead.
+        """
+        mode = self.triage.gnina_mode
+        if mode != "dock" and rec.pose_path and Path(rec.pose_path).is_file():
             pose_file = Path(rec.pose_path)
             if pose_file.suffix.lower() == ".pdbqt":
-                return self._strip_pdbqt_models(
-                    pose_file, work_dir / f"hit_{idx:05d}_model1.pdbqt"
+                return (
+                    self._strip_pdbqt_models(
+                        pose_file, work_dir / f"hit_{idx:05d}_model1.pdbqt"
+                    ),
+                    mode,
                 )
-            return pose_file
+            return pose_file, mode
 
         mol_3d = _embed_fallback_3d(rec.canonical_smiles, random_seed=self.random_seed)
         if mol_3d is None:
@@ -177,7 +206,13 @@ class GninaRescorer:
         writer = Chem.SDWriter(str(sdf_path))
         writer.write(mol_3d)
         writer.close()
-        return sdf_path
+        if mode != "dock":
+            logger.warning(
+                "No saved docking pose for %s; docking with GNINA instead of '%s'.",
+                rec.canonical_smiles,
+                mode,
+            )
+        return sdf_path, "dock"
 
     def rescore(
         self,
@@ -199,18 +234,20 @@ class GninaRescorer:
         ]
         if not candidates:
             return
+        attach_poses(candidates, self.poses_dir)
 
         with tempfile.TemporaryDirectory(prefix="opendenovo_gnina_") as tmp:
             work_dir = Path(tmp)
             for idx, rec in enumerate(candidates):
-                lig_in = self._resolve_ligand_input(rec, idx, work_dir)
-                if lig_in is None:
+                resolved = self._resolve_ligand_input(rec, idx, work_dir)
+                if resolved is None:
                     rec.passed_gnina = False
                     rec.passed_all = False
                     continue
+                lig_in, mode = resolved
 
                 out_sdf = work_dir / f"hit_{idx:05d}_gnina.sdf"
-                cmd = self.build_command(lig_in, out_sdf)
+                cmd = self.build_command(lig_in, out_sdf, mode)
                 proc = self._run_gnina(cmd)
                 if proc.returncode != 0:
                     logger.warning(

@@ -11,13 +11,18 @@ from pathlib import Path
 import numpy as np
 
 from opendenovo.config import PipelineConfig
+from opendenovo.pipeline import DOCKED_POSES_DIRNAME
 from opendenovo.reporting.html import (
     export_triaged_csv,
     export_triaged_sdf,
     generate_html_report,
 )
 from opendenovo.triage.filters import Stage1Filter, TriagedMolecule
-from opendenovo.triage.rescoring import GninaRescorer, PlipInteractionFilter
+from opendenovo.triage.rescoring import (
+    GninaRescorer,
+    PlipInteractionFilter,
+    attach_poses,
+)
 from opendenovo.triage.retrosynthesis import AiZynthFinderRunner
 
 
@@ -53,6 +58,10 @@ class TriageRunner:
         poses_dir: Path | None = None,
     ) -> None:
         self.config = config
+        if poses_dir is None:
+            # Default location used by build_composite_scorer during generation.
+            default = config.output_dir / DOCKED_POSES_DIRNAME
+            poses_dir = default if default.is_dir() else None
         self.poses_dir = poses_dir
 
     @staticmethod
@@ -75,6 +84,7 @@ class TriageRunner:
         rows = self._load_molecules_csv(molecules_csv)
         stage1 = Stage1Filter(self.config.triage)
         records = stage1.evaluate(rows)
+        attach_poses(records, self.poses_dir)  # Needed by GNINA, PLIP and the report.
 
         gnina_passed: int | None = None
         if self.config.triage.run_gnina:

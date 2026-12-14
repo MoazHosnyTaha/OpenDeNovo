@@ -260,3 +260,174 @@ def test_version_has_single_source_of_truth() -> None:
 def test_embedding_helper_still_works_for_reference_loading() -> None:
     mol = Chem.MolFromSmiles("CCO")
     assert AllChem.EmbedMolecule(Chem.AddHs(mol), randomSeed=1) == 0
+
+
+# ------------------------------------------------- docked poses linked to molecules
+def _fake_unidock_output(
+    out_dir: Path, in_dir_files: list[Path], energies: list[float]
+):
+    for path, energy in zip(in_dir_files, energies, strict=True):
+        (out_dir / f"{path.stem}_out.pdbqt").write_text(
+            f"MODEL 1\nREMARK VINA RESULT:   {energy:.3f}  0.0  0.0\nATOM  X\nENDMDL\n"
+        )
+
+
+def test_pose_key_is_stable_across_smiles_spellings() -> None:
+    from opendenovo.scoring.sbdd import pose_key
+
+    assert pose_key("OCC") == pose_key("CCO") == pose_key("C(O)C")
+    assert pose_key("CCO") != pose_key("CCN")
+    assert len(pose_key("CCO")) == 16
+
+
+def test_unidock_saves_one_pose_per_molecule_without_batch_collisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opendenovo.scoring.sbdd import find_pose, pose_key
+
+    receptor = tmp_path / "rec.pdbqt"
+    receptor.write_text("ATOM\n")
+    poses = tmp_path / "poses"
+    scorer = UniDockScorer(
+        receptor,
+        (0, 0, 0),
+        keep_poses_dir=poses,
+        unidock_executable=sys.executable,  # Only has to exist on PATH.
+    )
+    monkeypatch.setattr(
+        scorer,
+        "_prepare_batch_files",
+        lambda smiles, in_dir: {
+            i: in_dir.joinpath(f"lig_{i:05d}.pdbqt") for i in range(len(smiles))
+        },
+    )
+
+    def fake_run(cmd: list[str]) -> object:
+        out_dir = Path(cmd[cmd.index("--dir") + 1])
+        files = [
+            Path(x)
+            for x in Path(cmd[cmd.index("--ligand_index") + 1]).read_text().split()
+        ]
+        _fake_unidock_output(out_dir, files, [-7.0 - i for i in range(len(files))])
+        return _proc.subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(scorer, "_run_unidock", fake_run)
+    # Both batches number their ligands from 0; they used to overwrite each other.
+    first = scorer._score_batch(["CCO", "CCN"])
+    second = scorer._score_batch(["CCC", "CCCl"])
+    assert list(first) == [-7.0, -8.0] and list(second) == [-7.0, -8.0]
+    for smi in ("CCO", "CCN", "CCC", "CCCl"):
+        assert find_pose(poses, smi) is not None, smi
+    assert len(list(poses.iterdir())) == 4
+    assert find_pose(poses, "OCC") == find_pose(poses, "CCO")  # Spelling-independent.
+    assert find_pose(poses, "CCO").name == pose_key("CCO") + ".pdbqt"
+    assert find_pose(None, "CCO") is None and find_pose(poses, "CCCC") is None
+
+
+def test_failed_docking_leaves_no_pose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opendenovo.scoring.sbdd import find_pose
+
+    receptor = tmp_path / "rec.pdbqt"
+    receptor.write_text("ATOM\n")
+    scorer = UniDockScorer(
+        receptor,
+        (0, 0, 0),
+        keep_poses_dir=tmp_path / "p",
+        unidock_executable=sys.executable,
+    )
+    monkeypatch.setattr(
+        scorer,
+        "_prepare_batch_files",
+        lambda smiles, in_dir: {
+            i: in_dir / f"lig_{i:05d}.pdbqt" for i in range(len(smiles))
+        },
+    )
+    monkeypatch.setattr(
+        scorer,
+        "_run_unidock",
+        lambda cmd: _proc.subprocess.CompletedProcess(cmd, 0, "", ""),  # No outputs.
+    )
+    assert np.isnan(scorer._score_batch(["CCO"])).all()
+    assert find_pose(tmp_path / "p", "CCO") is None
+
+
+def test_composite_scorer_keeps_poses_under_output_dir_by_default(
+    tmp_path: Path,
+) -> None:
+    from opendenovo.pipeline import DOCKED_POSES_DIRNAME
+
+    cfg = _cfg(
+        tmp_path,
+        mode=DesignMode.SBDD,
+        lbdd=None,
+        sbdd={"receptor_path": tmp_path / "r.pdbqt", "box_center": (0, 0, 0)},
+        scoring=[{"name": "unidock", "weight": 1.0, "transform": "reverse_sigmoid",
+                  "low": -12, "high": -6}],
+    )  # fmt: skip
+    dock = build_composite_scorer(cfg).scorers[0]
+    assert dock.keep_poses_dir == cfg.output_dir / DOCKED_POSES_DIRNAME
+
+
+def _gnina_fixture(tmp_path: Path, mode: str):
+    from opendenovo.config import SBDDConfig, TriageConfig
+    from opendenovo.triage.rescoring import GninaRescorer
+
+    receptor = tmp_path / "rec.pdbqt"
+    receptor.write_text("ATOM\n")
+    return GninaRescorer(
+        SBDDConfig(receptor_path=receptor, box_center=(1.0, 2.0, 3.0)),
+        TriageConfig(gnina_mode=mode),
+        poses_dir=tmp_path / "poses",
+    )
+
+
+def test_triage_links_saved_poses_and_scores_them_in_place(tmp_path: Path) -> None:
+    from opendenovo.scoring.sbdd import pose_key
+    from opendenovo.triage.rescoring import attach_poses
+
+    poses = tmp_path / "poses"
+    poses.mkdir()
+    (poses / (pose_key("CCO") + ".pdbqt")).write_text(
+        "MODEL 1\nATOM  1\nENDMDL\nMODEL 2\nATOM  2\nENDMDL\n"
+    )
+    recs = [
+        TriagedMolecule("CCO", "CCO", "", raw_score=0.5),
+        TriagedMolecule("CCN", "CCN", "", raw_score=0.4),  # Never docked.
+    ]
+    assert attach_poses(recs, poses) == 1
+    assert recs[0].pose_path and recs[1].pose_path is None
+    assert attach_poses(recs, poses) == 0 and attach_poses(recs, None) == 0
+
+    gnina = _gnina_fixture(tmp_path, "score_only")
+    lig, mode = gnina._resolve_ligand_input(recs[0], 0, tmp_path)
+    assert mode == "score_only"
+    assert lig.read_text().strip() == "ATOM  1"  # Only the best pose (model 1).
+    assert "--score_only" in gnina.build_command(lig, tmp_path / "o.sdf", mode)
+
+
+def test_gnina_docks_instead_of_scoring_an_unposed_molecule(tmp_path: Path) -> None:
+    gnina = _gnina_fixture(tmp_path, "score_only")
+    lig, mode = gnina._resolve_ligand_input(
+        TriagedMolecule("CCCCO", "CCCCO", "", raw_score=0.3), 0, tmp_path
+    )
+    assert mode == "dock" and lig.suffix == ".sdf"
+    cmd = gnina.build_command(lig, tmp_path / "o.sdf", mode)
+    assert "--score_only" not in cmd and "--center_x" in cmd
+    # An explicitly configured mode is untouched when a pose exists.
+    assert "--minimize" in _gnina_fixture(tmp_path, "minimize").build_command(
+        lig, tmp_path / "o.sdf"
+    )
+
+
+def test_triage_runner_picks_up_default_pose_directory(tmp_path: Path) -> None:
+    from opendenovo.pipeline import DOCKED_POSES_DIRNAME
+    from opendenovo.triage import TriageRunner
+
+    cfg = _cfg(tmp_path)
+    assert TriageRunner(cfg).poses_dir is None
+    (cfg.output_dir / DOCKED_POSES_DIRNAME).mkdir(parents=True)
+    assert TriageRunner(cfg).poses_dir == cfg.output_dir / DOCKED_POSES_DIRNAME
+    explicit = tmp_path / "elsewhere"
+    assert TriageRunner(cfg, poses_dir=explicit).poses_dir == explicit
