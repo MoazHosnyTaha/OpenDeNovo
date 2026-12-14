@@ -66,6 +66,11 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 ignore = []
 
+[tool.ruff.lint.per-file-ignores]
+# Qt user-interface text is easier to read on one line.
+"src/opendenovo/gui/*" = ["E501"]
+"tests/test_gui*.py" = ["E501"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

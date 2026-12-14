@@ -1,194 +1,249 @@
-"""Main window and entry point."""
+"""Main window (icon rail + pages) and entry point."""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
-    QComboBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QStackedWidget,
-    QToolBar,
+    QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
 from opendenovo import __version__
-from opendenovo.gui.forms import SectionForm, scrollable
+from opendenovo.gui.dashboard import DashboardPage
+from opendenovo.gui.editor_page import EditorPage
+from opendenovo.gui.icons import make_icon
 from opendenovo.gui.jobs import JobRunner
 from opendenovo.gui.model import ConfigModel
 from opendenovo.gui.results_page import ResultsPage
 from opendenovo.gui.run_page import RunPage
-from opendenovo.gui.scoring import ScoringPage
-from opendenovo.gui.target_page import TargetPage
-from opendenovo.service import config_form_schema
+from opendenovo.gui.theme import ThemeManager
+from opendenovo.gui.widgets import label
 
-_TITLES = {
-    "project": "Project",
-    "prep": "Ligand preparation",
-    "sbdd": "Structure-based (receptor)",
-    "lbdd": "Ligand-based (references)",
-    "generator": "Generator",
-    "triage": "Triage",
-}
+#: (key, icon, caption) of the rail, top to bottom.
+PAGES = (
+    ("dashboard", "dashboard", "Dashboard"),
+    ("workflow", "workflow", "Workflow"),
+    ("runs", "runs", "Runs"),
+    ("results", "results", "Results"),
+    ("report", "report", "Report"),
+    ("about", "about", "About"),
+)
+
+
+class _Placeholder(QWidget):
+    def __init__(self, title: str, text: str) -> None:
+        super().__init__()
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(28, 24, 28, 24)
+        lay.addWidget(label(title, h1=True))
+        lay.addWidget(label(text, muted=True))
+        lay.addStretch(1)
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, model: ConfigModel | None = None) -> None:
+    def __init__(
+        self, model: ConfigModel | None = None, theme: ThemeManager | None = None
+    ) -> None:
         super().__init__()
+        self.theme = theme or ThemeManager()
+        self.theme.apply()
         self.model = model or ConfigModel()
         self.runner = JobRunner(self)
         self.setWindowTitle(f"OpenDeNovo {__version__}")
-        self.resize(1180, 820)
+        self.resize(1280, 860)
 
-        schema = config_form_schema()
-        self.nav = QListWidget()
-        self.nav.setFixedWidth(210)
-        self.stack = QStackedWidget()
-        self._page_index: dict[str, int] = {}
-        self._section_modes: dict[str, list[str]] = {}
-        self.forms: dict[str, SectionForm] = {}
-
-        self.target_page = TargetPage(self.model, self.runner)
-        self._add_page("target", "1 · Target (PDB)", scrollable(self.target_page))
-        for section in schema["sections"]:
-            form = SectionForm(self.model, section)
-            self.forms[section["id"]] = form
-            self._section_modes[section["id"]] = section["modes"]
-            self._add_page(section["id"], _TITLES[section["id"]], scrollable(form))
-        self.scoring_page = ScoringPage(self.model)
-        self._add_page("scoring", "Scoring objectives", scrollable(self.scoring_page))
+        self.dashboard = DashboardPage()
+        self.editor = EditorPage(self.model, self.runner)
         self.run_page = RunPage(self.model, self.runner)
-        self._add_page("run", "Run", self.run_page)
         self.results_page = ResultsPage(self.model)
-        self._add_page("results", "Results", self.results_page)
+        self.pages: dict[str, QWidget] = {
+            "dashboard": self.dashboard,
+            "workflow": self.editor,
+            "runs": self.run_page,
+            "results": self.results_page,
+            "report": _Placeholder(
+                "Report", "A Word report of a finished run appears here."
+            ),
+            "about": _Placeholder(
+                "About", "Guide, best settings and references appear here."
+            ),
+        }
+        self.stack = QStackedWidget()
+        for key, _icon, _caption in PAGES:
+            self.stack.addWidget(self.pages[key])
+
+        self.rail = QFrame()
+        self.rail.setObjectName("rail")
+        self.rail.setFixedWidth(88)
+        rail_lay = QVBoxLayout(self.rail)
+        rail_lay.setContentsMargins(0, 12, 0, 12)
+        self.buttons: dict[str, QToolButton] = {}
+        for key, _icon, caption in PAGES:
+            button = QToolButton()
+            button.setObjectName("railButton")
+            button.setText(caption)
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            button.setIconSize(QSize(28, 28))
+            button.setFixedHeight(64)
+            button.clicked.connect(lambda _=False, k=key: self.show_page(k))
+            rail_lay.addWidget(button)
+            self.buttons[key] = button
+        rail_lay.addStretch(1)
+        self.theme_button = QToolButton()
+        self.theme_button.setObjectName("railButton")
+        self.theme_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.theme_button.setIconSize(QSize(26, 26))
+        self.theme_button.setFixedHeight(60)
+        self.theme_button.clicked.connect(self.toggle_theme)
+        rail_lay.addWidget(self.theme_button)
 
         central = QWidget()
         row = QHBoxLayout(central)
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(self.nav)
+        row.setSpacing(0)
+        row.addWidget(self.rail)
         row.addWidget(self.stack, 1)
         self.setCentralWidget(central)
-        self.nav.currentRowChanged.connect(self._page_changed)
-        self.nav.setCurrentRow(0)
 
-        self._build_toolbar()
+        self._build_menu()
         self._summary = QLabel()
         self.statusBar().addPermanentWidget(self._summary)
+        self.theme.changed.connect(self._restyle)
         self.model.validated.connect(self._on_validated)
-        self.model.changed.connect(self._on_changed)
-        self.runner.started.connect(self._update_title)
-        self.runner.finished.connect(self._update_title)
+        self.model.changed.connect(self._update_title)
+        self.runner.started.connect(self._on_run_started)
+        self.runner.progress.connect(self._on_run_progress)
+        self.runner.finished.connect(self._on_run_finished)
+        self.dashboard.quick_start.connect(self._quick_start)
+        self.dashboard.choose_workflow.connect(self._choose_workflow)
+        self.dashboard.open_campaign.connect(self._open_campaign)
+        self._restyle()
         self._on_validated(self.model.report)
-        self._on_changed("")
+        self.show_page("dashboard")
 
-    # ---------------------------------------------------------------- layout
-    def _add_page(self, key: str, title: str, widget: QWidget) -> None:
-        self.nav.addItem(QListWidgetItem(title))
-        self._page_index[key] = self.stack.addWidget(widget)
-
-    def _page_changed(self, row: int) -> None:
-        self.stack.setCurrentIndex(row)
-        if row == self._page_index["results"]:
-            self.results_page.suggest_default_folder()
-
+    # ----------------------------------------------------------------- pages
     def show_page(self, key: str) -> None:
-        self.nav.setCurrentRow(self._page_index[key])
+        self.stack.setCurrentWidget(self.pages[key])
+        self.buttons[key].setChecked(True)
+        if key == "results":
+            self.results_page.suggest_default_folder()
+        if key == "dashboard":
+            self.dashboard.refresh()
 
-    def _build_toolbar(self) -> None:
-        bar = QToolBar("Main")
-        bar.setMovable(False)
-        self.addToolBar(bar)
+    def _quick_start(self, pdb: str) -> None:
+        self.editor.target_page.pdb.setText(pdb)
+        self.editor.show_page("target")
+        self.show_page("workflow")
+
+    def _choose_workflow(self, mode: str) -> None:
+        self.model.set_mode(mode)
+        self.show_page("workflow")
+
+    def _open_campaign(self, path: str) -> None:
+        self.results_page.set_folder(path)
+        self.show_page("results")
+
+    # ----------------------------------------------------------------- theme
+    def toggle_theme(self) -> None:
+        self.theme.toggle()
+
+    def _restyle(self, *_: Any) -> None:
+        pal = self.theme.palette
+        for key, icon, _caption in PAGES:
+            self.buttons[key].setIcon(make_icon(icon, pal.rail_text, pal.on_accent))
+        dark = self.theme.name == "dark"
+        self.theme_button.setText("Light" if dark else "Dark")
+        self.theme_button.setIcon(make_icon("sun" if dark else "moon", pal.rail_text))
+        for chart_owner in (self.dashboard,):
+            chart_owner.update()
+        self.dashboard.chart.update()
+
+    # ------------------------------------------------------------------ menu
+    def _build_menu(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
         for text, shortcut, slot in (
-            ("New", QKeySequence.StandardKey.New, self.action_new),
-            ("Open…", QKeySequence.StandardKey.Open, self.action_open),
-            ("Save", QKeySequence.StandardKey.Save, self.action_save),
-            ("Save as…", QKeySequence.StandardKey.SaveAs, self.action_save_as),
+            ("&New", QKeySequence.StandardKey.New, self.action_new),
+            ("&Open configuration…", QKeySequence.StandardKey.Open, self.action_open),
+            ("&Save", QKeySequence.StandardKey.Save, self.action_save),
+            ("Save &as…", QKeySequence.StandardKey.SaveAs, self.action_save_as),
         ):
             act = QAction(text, self)
             act.setShortcut(shortcut)
             act.triggered.connect(slot)
-            bar.addAction(act)
-        bar.addSeparator()
-        bar.addWidget(QLabel(" Workflow: "))
-        self.mode_box = QComboBox()
-        for mode, label in (
-            ("sbdd", "Structure-based"),
-            ("lbdd", "Ligand-based"),
-            ("hybrid", "Hybrid"),
-        ):
-            self.mode_box.addItem(label, mode)
-        self.mode_box.currentIndexChanged.connect(
-            lambda: self.model.set_mode(self.mode_box.currentData())
-        )
-        bar.addWidget(self.mode_box)
-        bar.addSeparator()
-        self.advanced = QCheckBox("Show advanced settings")
-        self.advanced.toggled.connect(self._toggle_advanced)
-        bar.addWidget(self.advanced)
+            file_menu.addAction(act)
+        file_menu.addSeparator()
+        quit_act = QAction("&Quit", self)
+        quit_act.setShortcut(QKeySequence.StandardKey.Quit)
+        quit_act.triggered.connect(self.close)
+        file_menu.addAction(quit_act)
+        view = self.menuBar().addMenu("&View")
+        dark = QAction("Dark mode", self)
+        dark.setCheckable(True)
+        dark.setChecked(self.theme.name == "dark")
+        dark.triggered.connect(self.toggle_theme)
+        self.theme.changed.connect(lambda name: dark.setChecked(name == "dark"))
+        view.addAction(dark)
 
-    def _toggle_advanced(self, on: bool) -> None:
-        for form in self.forms.values():
-            form.set_show_advanced(on)
-
-    # ---------------------------------------------------------------- reaction
-    def _on_changed(self, _path: str) -> None:
-        mode = self.model.mode
-        was = self.mode_box.blockSignals(True)
-        self.mode_box.setCurrentIndex(max(self.mode_box.findData(mode), 0))
-        self.mode_box.blockSignals(was)
-        for key, modes in self._section_modes.items():
-            item = self.nav.item(self._page_index[key])
-            used = mode in modes
-            item.setFlags(
-                item.flags() | Qt.ItemFlag.ItemIsEnabled
-                if used
-                else item.flags() & ~Qt.ItemFlag.ItemIsEnabled
-            )
-            item.setToolTip("" if used else "Not used by the selected workflow.")
-        self._update_title()
-
+    # -------------------------------------------------------------- reactions
     def _on_validated(self, report: object) -> None:
         errors = len(report.errors)  # type: ignore[attr-defined]
         warns = len(report.warnings)  # type: ignore[attr-defined]
         self._summary.setText(
             ("✔ valid" if errors == 0 else f"✖ {errors} problem(s)")
-            + (f"  ⚠ {warns} warning(s)" if warns else "")
+            + (f"   ⚠ {warns} warning(s)" if warns else "")
         )
-        self.statusBar().setStyleSheet("" if errors == 0 else "color: #b91c1c;")
-        for key in self._section_modes:
-            item = self.nav.item(self._page_index[key])
-            prefix = f"{key}." if key != "project" else ""
-            bad = any(
-                p.path.startswith(prefix) if prefix else "." not in p.path
-                for p in report.errors  # type: ignore[attr-defined]
-                if p.path and not p.path.startswith("scoring")
-            )
-            base = _TITLES[key].removeprefix("✖ ")
-            item.setText(("✖ " if bad else "") + base)
-        scoring_bad = any(
-            p.path.startswith("scoring") or p.path == "aggregation"
-            for p in report.errors  # type: ignore[attr-defined]
-        )
-        self.nav.item(self._page_index["scoring"]).setText(
-            ("✖ " if scoring_bad else "") + "Scoring objectives"
-        )
+        self._update_title()
 
-    def _update_title(self, *_: object) -> None:
+    def _update_title(self, *_: Any) -> None:
         name = self.model.path.name if self.model.path else "untitled"
         star = "*" if self.model.dirty else ""
         busy = "  [running]" if self.runner.busy else ""
         self.setWindowTitle(f"OpenDeNovo {__version__} — {name}{star}{busy}")
+
+    def _on_run_started(self) -> None:
+        self._update_title()
+        self.dashboard.set_active_runs(
+            [
+                {
+                    "name": self.model.get("project_name", "run"),
+                    "stage": "starting",
+                    "progress": 0.0,
+                }
+            ]
+        )
+
+    def _on_run_progress(self, event: Any) -> None:
+        self.dashboard.set_active_runs(
+            [
+                {
+                    "name": self.model.get("project_name", "run"),
+                    "stage": f"{event.stage.value}: {event.message}",
+                    "progress": event.overall,
+                }
+            ]
+        )
+
+    def _on_run_finished(self, _job: object) -> None:
+        self._update_title()
+        self.dashboard.set_active_runs([])
+        self.dashboard.refresh()
 
     # ----------------------------------------------------------------- actions
     def _confirm_discard(self) -> bool:
@@ -223,6 +278,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot open", str(exc))
             return False
         self._update_title()
+        self.show_page("workflow")
         return True
 
     def action_save(self) -> bool:
@@ -242,7 +298,7 @@ class MainWindow(QMainWindow):
         self._update_title()
         return True
 
-    def closeEvent(self, event) -> None:  # noqa: N802 (Qt API)
+    def closeEvent(self, event: Any) -> None:  # noqa: N802 (Qt API)
         if self.runner.busy:
             answer = QMessageBox.question(
                 self,
