@@ -8,7 +8,7 @@ from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 
 from dimorphite_dl import protonate_smiles
-from rdkit import Chem
+from rdkit import Chem, rdBase
 from rdkit.Chem import QED, AllChem, Descriptors, FilterCatalog
 from rdkit.Chem.MolStandardize import rdMolStandardize
 
@@ -102,7 +102,18 @@ class MoleculePreparer:
         return mol_3d
 
     def prepare(self, smiles: str) -> PreparedMolecule:
-        """Standardize, filter, protonate, and optionally embed a single SMILES."""
+        """Standardize, filter, protonate, and optionally embed a single SMILES.
+
+        Generated molecules and protonation variants are often chemically invalid
+        ("Can't kekulize mol"); those are rejected and reported through
+        ``rejection_reason``. RDKit's own console messages are suppressed here so they
+        do not flood the output, in the main process and in worker processes alike
+        (log state is per process, so it cannot be silenced once from the parent).
+        """
+        with rdBase.BlockLogs():
+            return self._prepare(smiles)
+
+    def _prepare(self, smiles: str) -> PreparedMolecule:
         record = PreparedMolecule(input_smiles=smiles)
 
         try:

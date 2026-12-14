@@ -110,7 +110,10 @@ def fetch_ligand_smiles(comp_id: str, client: HttpClient | None = None) -> str:
     data = _get_json(
         client or UrllibClient(), f"{RCSB_DATA}/chemcomp/{comp_id.upper()}"
     )
-    descriptors = data.get("rcsb_chem_comp_descriptor", {}) or {}
+    # RCSB spells these keys "SMILES" / "SMILES_stereo"; match case-insensitively so a
+    # change of capitalisation on their side cannot silently disable the lookup.
+    raw = data.get("rcsb_chem_comp_descriptor", {}) or {}
+    descriptors = {str(k).lower(): v for k, v in raw.items()}
     for key in ("smiles_stereo", "smiles"):
         value = descriptors.get(key)
         if value:

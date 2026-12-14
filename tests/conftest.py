@@ -160,7 +160,13 @@ class FakeHttp:
             ).encode()
         if "/chemcomp/TOL" in url:
             return json.dumps(
-                {"rcsb_chem_comp_descriptor": {"smiles": _TOLUENE_SMILES}}
+                {
+                    # Capitalisation as served by the real RCSB Data API.
+                    "rcsb_chem_comp_descriptor": {
+                        "SMILES": _TOLUENE_SMILES,
+                        "SMILES_stereo": _TOLUENE_SMILES,
+                    }
+                }
             ).encode()
         if "/polymer_entity/1ABC/1" in url:
             return json.dumps(
