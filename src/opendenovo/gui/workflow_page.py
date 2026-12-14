@@ -23,7 +23,7 @@ from opendenovo.gui.context import CapabilityStore
 from opendenovo.gui.forms import SectionForm, scrollable
 from opendenovo.gui.jobs import JobRunner
 from opendenovo.gui.model import ConfigModel
-from opendenovo.gui.run_page import blocking_problems
+from opendenovo.gui.readiness import blocking_problems
 from opendenovo.gui.scoring import ScoringPage
 from opendenovo.gui.target_page import TargetPage
 from opendenovo.gui.theme import WORKFLOW_COLORS
@@ -185,6 +185,9 @@ class ReviewStep(QWidget):
         holder.setLayout(self.summary)
         lay.addWidget(scrollable(holder), 1)
         buttons = QHBoxLayout()
+        self.triage = QCheckBox("Filter and rank hits after generation (triage)")
+        self.triage.setChecked(True)
+        buttons.addWidget(self.triage)
         self.save_btn = QPushButton("Save settings…")
         self.start_btn = QPushButton("Start run")
         self.start_btn.setProperty("primary", True)

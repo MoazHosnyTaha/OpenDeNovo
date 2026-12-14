@@ -13,6 +13,7 @@ import pytest
 pytest.importorskip("PySide6.QtWidgets")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from opendenovo.automation import Capabilities  # noqa: E402
@@ -27,8 +28,8 @@ from opendenovo.gui.forms import SectionForm  # noqa: E402
 from opendenovo.gui.icons import ICON_NAMES, make_pixmap  # noqa: E402
 from opendenovo.gui.jobs import JobRunner  # noqa: E402
 from opendenovo.gui.model import ConfigModel  # noqa: E402
+from opendenovo.gui.readiness import blocking_problems  # noqa: E402
 from opendenovo.gui.results_page import ResultsPage, svg_icon  # noqa: E402
-from opendenovo.gui.run_page import RunPage, blocking_problems  # noqa: E402
 from opendenovo.gui.scoring import ScoringPage  # noqa: E402
 from opendenovo.gui.target_page import TargetPage  # noqa: E402
 from opendenovo.gui.theme import (  # noqa: E402
@@ -63,6 +64,19 @@ def _no_real_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "opendenovo.gui.context.detect_capabilities", lambda *a, **k: _caps()
     )
+
+
+@pytest.fixture(autouse=True)
+def _discard_windows() -> Iterator[None]:
+    """Every live window restyles whenever any theme changes, so old ones slow later
+    tests down: delete what a test created."""
+    yield
+    instance = QApplication.instance()
+    if instance is not None:
+        for widget in instance.topLevelWidgets():
+            widget.deleteLater()
+        instance.processEvents()
+        instance.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
 @pytest.fixture(scope="session")
@@ -602,40 +616,128 @@ def test_blocking_problems_names_missing_inputs(
     assert blocking_problems(ready.report) == []
 
 
-def test_run_page_runs_a_campaign_with_progress_and_finishes(
+def _runs_window(tmp_path: Path) -> MainWindow:
+    """A window whose runs live in the test's own folder."""
+    win = MainWindow(ConfigModel(_lbdd(tmp_path)))
+    win.manager.base_dir = tmp_path / "ws"
+    return win
+
+
+def test_starting_a_run_adds_a_card_that_progresses_and_finishes(
     app: QApplication, tmp_path: Path
 ) -> None:
-    model = ConfigModel(default_config("lbdd"))
-    runner = JobRunner()
-    page = RunPage(model, runner)
-    assert not page.run_btn.isEnabled()  # Missing reference file.
-    page.start()
-    assert not runner.busy
-
-    model.load(_lbdd(tmp_path))
-    assert page.run_btn.isEnabled() and "Ready" in page.checks.text()
-    page.start()
-    assert runner.busy and page.stop_btn.isEnabled() and not page.run_btn.isEnabled()
-    _wait(app, lambda: not page._running_here)
-    assert runner.job.state == "completed"
-    assert page.bar.value() == 1000 and "Finished" in page.status.text()
-    assert page.report_btn.isEnabled() and not page.stop_btn.isEnabled()
-    assert (tmp_path / "run" / "campaign.json").is_file()
-    assert "[generation]" in page.log.toPlainText()
+    win = _runs_window(tmp_path)
+    win.editor.review.triage.setChecked(False)
+    assert win.run_page.cards == {}
+    win._start_run()
+    assert win.stack.currentWidget() is win.run_page
+    (run_id,) = [r.id for r in win.manager.runs()]
+    _wait(app, lambda: win.manager.get(run_id).state == "completed")
+    _wait(app, lambda: win.run_page.cards[run_id].state.text() == "Finished")
+    card = win.run_page.cards[run_id]
+    assert card.bar.value() == 1000 and "Step" in card.numbers.text()
+    assert card.continue_btn.isHidden() and not card.extend_btn.isHidden()
+    assert not win.run_page.empty.isVisible()
+    assert (Path(win.manager.get(run_id).output_dir) / "campaign.json").is_file()
+    win.model.dirty = False
+    win.close()
 
 
-def test_run_page_stop_button_cancels(app: QApplication, tmp_path: Path) -> None:
+def test_start_is_ignored_while_the_settings_have_blocking_problems(
+    app: QApplication,
+) -> None:
+    win = MainWindow(ConfigModel(default_config("lbdd")))  # No reference file yet.
+    win._start_run()
+    assert win.manager.runs() == [] and win.stack.currentWidget() is not win.run_page
+    win.model.dirty = False
+    win.close()
+
+
+def test_stop_continue_and_add_steps_from_the_cards(
+    app: QApplication, tmp_path: Path
+) -> None:
     data = _lbdd(tmp_path)
-    data["generator"]["n_steps"] = 400
-    model = ConfigModel(data)
-    runner = JobRunner()
-    page = RunPage(model, runner)
-    page.start()
-    _wait(app, lambda: page.bar.value() > 0 or not runner.busy)
-    page.stop()
-    _wait(app, lambda: not page._running_here)
-    assert runner.job.state == "cancelled" and "Stopped" in page.status.text()
-    assert page.run_btn.isEnabled()
+    data["generator"]["n_steps"] = 4000
+    win = MainWindow(ConfigModel(data))
+    win.manager.base_dir = tmp_path / "ws"
+    win.editor.review.triage.setChecked(False)
+    win._start_run()
+    (run_id,) = [r.id for r in win.manager.runs()]
+    card = win.run_page.cards[run_id]
+    _wait(app, lambda: win.manager.get(run_id).steps_done >= 2)
+    assert not card.stop_btn.isHidden() and card.continue_btn.isHidden()
+    assert not card.remove_btn.isEnabled()
+    card.stop_btn.click()
+    _wait(app, lambda: win.manager.get(run_id).state == "stopped")
+    _wait(app, lambda: card.state.text() == "Stopped")
+    assert not card.continue_btn.isHidden() and card.stop_btn.isHidden()
+    assert "Continue" in card.message.text() and card.remove_btn.isEnabled()
+    done = win.manager.get(run_id).steps_done
+    assert done >= 2
+
+    assert card.extend_to(done + 3)  # Shrink the job: continue with just 3 more steps.
+    _wait(app, lambda: win.manager.get(run_id).state == "completed", 120)
+    assert win.manager.get(run_id).steps_done == done + 3
+    win.model.dirty = False
+    win.close()
+
+
+def test_the_log_toggle_shows_run_events_and_remove_forgets_the_card(
+    app: QApplication, tmp_path: Path
+) -> None:
+    win = _runs_window(tmp_path)
+    win.editor.review.triage.setChecked(False)
+    win._start_run()
+    (run_id,) = [r.id for r in win.manager.runs()]
+    _wait(app, lambda: win.manager.get(run_id).state == "completed")
+    card = win.run_page.cards[run_id]
+    card.log_btn.setChecked(True)
+    assert "[generation]" in card.log.toPlainText() and not card.log.isHidden()
+    folder = Path(win.manager.get(run_id).output_dir)
+    card.remove()
+    _wait(app, lambda: run_id not in win.run_page.cards)
+    assert win.run_page.empty.isVisible() or not win.run_page.cards
+    assert folder.is_dir()  # Files are kept unless asked.
+    win.model.dirty = False
+    win.close()
+
+
+def test_run_limits_are_saved_and_applied(app: QApplication, tmp_path: Path) -> None:
+    win = _runs_window(tmp_path)
+    win.run_page.parallel.setValue(3)
+    win.run_page.heavy.setValue(2)
+    assert (win.manager.max_parallel, win.manager.max_heavy) == (3, 2)
+    again = MainWindow()
+    assert (again.manager.max_parallel, again.manager.max_heavy) == (3, 2)
+    for w in (win, again):
+        w.model.dirty = False
+        w.close()
+
+
+def test_runs_from_an_earlier_session_come_back_as_interrupted_cards(
+    app: QApplication, tmp_path: Path
+) -> None:
+    import json
+
+    from opendenovo.gui import settings as gui_settings
+
+    win = _runs_window(tmp_path)
+    win.editor.review.triage.setChecked(False)
+    win._start_run()
+    (run_id,) = [r.id for r in win.manager.runs()]
+    _wait(app, lambda: win.manager.get(run_id).state == "completed")
+    registry = gui_settings.registry_path()
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    data["runs"][0]["state"] = "running"
+    registry.write_text(json.dumps(data), encoding="utf-8")
+    win.model.dirty = False
+    win.close()
+
+    again = MainWindow()
+    card = again.run_page.cards[run_id]
+    assert card.state.text() == "Interrupted" and not card.continue_btn.isHidden()
+    again.model.dirty = False
+    again.close()
 
 
 def test_runner_refuses_a_second_job_while_busy(app: QApplication) -> None:

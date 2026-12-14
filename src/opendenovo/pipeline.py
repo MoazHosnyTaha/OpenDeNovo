@@ -20,6 +20,7 @@ from opendenovo.config import (
     ScorerComponentConfig,
 )
 from opendenovo.generators import GenerationRecord, build_generator
+from opendenovo.generators.checkpoint import CheckpointStore
 from opendenovo.progress import StepCallback
 from opendenovo.scoring import CompositeScorer, ScorerRegistry
 
@@ -157,9 +158,11 @@ class PipelineRunner:
         self,
         config: PipelineConfig,
         on_step: StepCallback | None = None,
+        resume: bool = False,
     ) -> None:
         self.config = config
         self.on_step = on_step
+        self.resume = resume
 
     def run(self) -> RunSummary:
         start = time.perf_counter()
@@ -168,9 +171,22 @@ class PipelineRunner:
 
         scorer = build_composite_scorer(self.config)
         generator = build_generator(self.config)
-        records = generator.run(scorer=scorer, output_dir=out_dir, on_step=self.on_step)
-
         csv_path = out_dir / "generated_molecules.csv"
+        try:
+            records = generator.run(
+                scorer=scorer,
+                output_dir=out_dir,
+                on_step=self.on_step,
+                resume=self.resume,
+            )
+        except Exception:
+            # Stopped or failed part-way: keep what was scored so it can be inspected
+            # (and continued) instead of losing it.
+            partial = CheckpointStore(out_dir).load_records()
+            if partial:
+                self._export_records(partial, csv_path)
+            raise
+
         self._export_records(records, csv_path)
 
         summary = self._summarize(records, csv_path, time.perf_counter() - start)

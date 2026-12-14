@@ -23,16 +23,20 @@ from PySide6.QtWidgets import (
 )
 
 from opendenovo import __version__
+from opendenovo.gui import settings
 from opendenovo.gui.context import CapabilityStore
 from opendenovo.gui.dashboard import DashboardPage
 from opendenovo.gui.icons import make_icon
 from opendenovo.gui.jobs import JobRunner
 from opendenovo.gui.model import ConfigModel
+from opendenovo.gui.readiness import blocking_problems
 from opendenovo.gui.results_page import ResultsPage
-from opendenovo.gui.run_page import RunPage
+from opendenovo.gui.runs_page import RunsBridge, RunsPage
 from opendenovo.gui.theme import ThemeManager
 from opendenovo.gui.widgets import label
 from opendenovo.gui.workflow_page import WorkflowPage
+from opendenovo.service import ConfigInvalid
+from opendenovo.service.runs import RunManager, RunRecord
 
 #: (key, icon, caption) of the rail, top to bottom.
 PAGES = (
@@ -72,7 +76,16 @@ class MainWindow(QMainWindow):
         self.dashboard = DashboardPage(self.store)
         self.editor = WorkflowPage(self.model, self.runner, self.store)
         self.editor.start_requested.connect(self._start_run)
-        self.run_page = RunPage(self.model, self.runner)
+        limits = settings.run_limits()
+        self.manager = RunManager(
+            settings.registry_path(),
+            base_dir=settings.workspace(),
+            max_parallel=limits[0],
+            max_heavy=limits[1],
+        )
+        self.bridge = RunsBridge(self.manager, self)
+        self.run_page = RunsPage(self.bridge)
+        self.run_page.open_results.connect(self._open_campaign)
         self.results_page = ResultsPage(self.model)
         self.pages: dict[str, QWidget] = {
             "dashboard": self.dashboard,
@@ -131,9 +144,8 @@ class MainWindow(QMainWindow):
         self.theme.changed.connect(self._restyle)
         self.model.validated.connect(self._on_validated)
         self.model.changed.connect(self._update_title)
-        self.runner.started.connect(self._on_run_started)
-        self.runner.progress.connect(self._on_run_progress)
-        self.runner.finished.connect(self._on_run_finished)
+        self.bridge.changed.connect(self._on_run_changed)
+        self.dashboard.workspace_changed.connect(self._workspace_changed)
         self.dashboard.quick_start.connect(self._quick_start)
         self.dashboard.choose_workflow.connect(self._choose_workflow)
         self.dashboard.open_campaign.connect(self._open_campaign)
@@ -161,8 +173,22 @@ class MainWindow(QMainWindow):
         self.show_page("workflow")
 
     def _start_run(self) -> None:
+        if blocking_problems(self.model.report):
+            return
+        data = self.model.snapshot()
+        if data.get("output_dir") in (None, "", "outputs"):
+            # One folder per run, named after the project, inside the workspace.
+            data["output_dir"] = _slug(str(data.get("project_name") or "run"))
+        self.manager.base_dir = settings.workspace()
+        try:
+            self.manager.submit(data, run_triage=self.editor.review.triage.isChecked())
+        except ConfigInvalid as exc:
+            QMessageBox.warning(self, "Cannot start", str(exc))
+            return
         self.show_page("runs")
-        self.run_page.start()
+
+    def _workspace_changed(self, *_: Any) -> None:
+        self.manager.base_dir = settings.workspace()
 
     def _open_campaign(self, path: str) -> None:
         self.results_page.set_folder(path)
@@ -222,36 +248,21 @@ class MainWindow(QMainWindow):
     def _update_title(self, *_: Any) -> None:
         name = self.model.path.name if self.model.path else "untitled"
         star = "*" if self.model.dirty else ""
-        busy = "  [running]" if self.runner.busy else ""
+        n = len(self.manager.active_runs())
+        busy = f"  [{n} running]" if n else ""
         self.setWindowTitle(f"OpenDeNovo {__version__} — {name}{star}{busy}")
 
-    def _on_run_started(self) -> None:
+    def _on_run_changed(self, rec: RunRecord) -> None:
         self._update_title()
+        active = self.manager.active_runs()
         self.dashboard.set_active_runs(
             [
-                {
-                    "name": self.model.get("project_name", "run"),
-                    "stage": "starting",
-                    "progress": 0.0,
-                }
+                {"name": r.name, "stage": r.message, "progress": r.overall}
+                for r in active
             ]
         )
-
-    def _on_run_progress(self, event: Any) -> None:
-        self.dashboard.set_active_runs(
-            [
-                {
-                    "name": self.model.get("project_name", "run"),
-                    "stage": f"{event.stage.value}: {event.message}",
-                    "progress": event.overall,
-                }
-            ]
-        )
-
-    def _on_run_finished(self, _job: object) -> None:
-        self._update_title()
-        self.dashboard.set_active_runs([])
-        self.dashboard.refresh()
+        if not rec.active and rec.state in ("completed", "stopped", "failed"):
+            self.dashboard.refresh()
 
     # ----------------------------------------------------------------- actions
     def _confirm_discard(self) -> bool:
@@ -308,23 +319,33 @@ class MainWindow(QMainWindow):
         return True
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 (Qt API)
-        if self.runner.busy:
+        active = self.manager.active_runs()
+        if active:
             answer = QMessageBox.question(
                 self,
-                "Run in progress",
-                "A run is in progress. Stop it and quit?",
+                "Runs in progress",
+                f"{len(active)} run(s) are in progress. Stop them and quit? "
+                "Their work is saved and they can be continued next time.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-            self.runner.cancel()
-            if self.runner.job is not None:
-                self.runner.job.join(30)
+            for rec in active:
+                self.manager.stop(rec.id)
+            for rec in active:
+                self.manager.wait(rec.id, 30)
         elif not self._confirm_discard():
             event.ignore()
             return
+        if self.runner.busy:
+            self.runner.cancel()
         event.accept()
+
+
+def _slug(text: str) -> str:
+    keep = "".join(c if c.isalnum() or c in "-_" else "-" for c in text.strip())
+    return keep.strip("-") or "run"
 
 
 def main(argv: list[str] | None = None) -> int:

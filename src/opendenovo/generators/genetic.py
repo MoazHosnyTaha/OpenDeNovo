@@ -15,6 +15,7 @@ from opendenovo.generators.base import (
     DiversityFilter,
     GenerationRecord,
 )
+from opendenovo.generators.checkpoint import CheckpointStore, fingerprint
 from opendenovo.progress import StepCallback
 from opendenovo.scoring.base import CompositeScorer
 
@@ -95,7 +96,9 @@ def _recombine_brics(
     children: list[str] = []
     seen: set[str] = set()
 
-    builder = BRICS.BRICSBuild(subset)
+    # ``scrambleReagents`` would shuffle with Python's global RNG and make runs with
+    # the same seed differ; the fragments are already shuffled with our own RNG.
+    builder = BRICS.BRICSBuild(subset, scrambleReagents=False)
     for mol in builder:
         try:
             with rdBase.BlockLogs():
@@ -173,21 +176,62 @@ class BricsGeneticGenerator(BaseGenerator):
                     break
         return batch[:batch_size]
 
+    # ------------------------------------------------------------- checkpointing
+    def _state(
+        self, step: int, population: list[str], elite_pool: list[tuple[float, str]]
+    ) -> dict[str, object]:
+        version, internal, gauss = self.rng.getstate()
+        return {
+            "engine": "genetic_brics",
+            "fingerprint": fingerprint(self.config),
+            "step": step,
+            "population": population,
+            "elite_pool": [[score, smi] for score, smi in elite_pool],
+            "rng": [version, list(internal), gauss],
+            "diversity": self.diversity_filter.state_dict(),
+        }
+
+    def _restore(
+        self, state: dict[str, object]
+    ) -> tuple[int, list[str], list[tuple[float, str]]]:
+        version, internal, gauss = state["rng"]  # type: ignore[misc]
+        self.rng.setstate((version, tuple(internal), gauss))
+        self.diversity_filter.load_state(state["diversity"])  # type: ignore[arg-type]
+        elite = [(float(s), str(smi)) for s, smi in state["elite_pool"]]  # type: ignore[attr-defined]
+        return int(state["step"]), list(state["population"]), elite  # type: ignore[call-overload,arg-type]
+
     def run(
         self,
         scorer: CompositeScorer,
         output_dir: Path,
         on_step: StepCallback | None = None,
+        resume: bool = False,
     ) -> list[GenerationRecord]:
         output_dir.mkdir(parents=True, exist_ok=True)
-        population = self._load_initial_population()
+        store = CheckpointStore(output_dir)
         batch_size = self.config.generator.batch_size
         n_steps = self.config.generator.n_steps
 
         records: list[GenerationRecord] = []
         elite_pool: list[tuple[float, str]] = []
+        population = self._load_initial_population()
+        first_step = 1
 
-        for step in range(1, n_steps + 1):
+        status, reason = store.compatible(self.config) if resume else (None, "")
+        if resume and status is None:
+            raise ValueError(f"Cannot resume: {reason}")
+        if status is not None:
+            state = store.load_state()
+            assert state is not None
+            done, population, elite_pool = self._restore(state)
+            # Anything written after the last checkpoint belongs to a step that will
+            # be run again, so it must not be counted twice.
+            records = store.load_records(max_step=done)
+            first_step = done + 1
+        else:
+            store.clear()
+
+        for step in range(first_step, n_steps + 1):
             batch = (
                 population[:batch_size]
                 if step == 1
@@ -204,6 +248,7 @@ class BricsGeneticGenerator(BaseGenerator):
             )
             comp_results = scoring_result.metadata.get("components", {})
 
+            step_records: list[GenerationRecord] = []
             for idx, smi in enumerate(batch):
                 comp_map: dict[str, float] = {}
                 for comp_name, comp_res in comp_results.items():
@@ -220,9 +265,10 @@ class BricsGeneticGenerator(BaseGenerator):
                     penalized_score=float(penalized[idx]),
                     component_scores=comp_map,
                 )
-                records.append(rec)
+                step_records.append(rec)
                 if rec.canonical_smiles:
                     elite_pool.append((rec.raw_score, rec.canonical_smiles))
+            records.extend(step_records)
 
             best_by_smi: dict[str, float] = {}
             for sc, smi in elite_pool:
@@ -232,6 +278,11 @@ class BricsGeneticGenerator(BaseGenerator):
                 ((sc, smi) for smi, sc in best_by_smi.items()),
                 reverse=True,
             )[: max(32, batch_size)]
+
+            # Results first, then the state that says the step is complete: a crash in
+            # between only repeats this step (docking poses are cached).
+            store.append_records(step_records)
+            store.save_state(self._state(step, population, elite_pool))
 
             if on_step is not None:
                 on_step(step, n_steps)

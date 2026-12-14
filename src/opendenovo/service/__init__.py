@@ -38,6 +38,7 @@ from opendenovo.service.runner import (
     suggest_config,
     suggest_job,
 )
+from opendenovo.service.runs import RunManager, RunRecord
 from opendenovo.service.schema import (
     FIELD_META,
     FieldMeta,
@@ -51,6 +52,8 @@ from opendenovo.service.summary import describe_config
 from opendenovo.service.targets import inspect_structure, prepare_structure
 
 __all__ = [
+    "RunManager",
+    "RunRecord",
     "Context",
     "Option",
     "Recommendation",

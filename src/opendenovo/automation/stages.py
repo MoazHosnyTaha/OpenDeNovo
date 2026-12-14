@@ -8,6 +8,7 @@ from pathlib import Path
 from opendenovo.automation.events import Stage
 from opendenovo.automation.models import CampaignResult
 from opendenovo.config import PipelineConfig
+from opendenovo.generators.checkpoint import CheckpointStore
 from opendenovo.pipeline import PipelineRunner
 from opendenovo.progress import CancelToken
 from opendenovo.triage import TriageRunner
@@ -21,9 +22,29 @@ def run_generation_stage(
     result: CampaignResult,
     emit: Emit,
     cancel: CancelToken,
+    resume: bool = False,
 ) -> Path:
-    """Generate and score molecules; returns the path of the molecules CSV."""
-    emit(Stage.GENERATION, "start", f"Generating molecules ({cfg.generator.engine})")
+    """Generate and score molecules; returns the path of the molecules CSV.
+
+    With ``resume`` the run continues from the checkpoint in the output folder (and
+    may be asked for more steps than before).
+    """
+    total_steps = cfg.generator.n_steps
+    if resume:
+        status = CheckpointStore(cfg.output_dir).status()
+        done = status.steps_done if status is not None else 0
+        emit(
+            Stage.GENERATION,
+            "start",
+            f"Resuming from step {done} of {total_steps} ({cfg.generator.engine})",
+            min(1.0, done / total_steps),
+            step=done,
+            total=total_steps,
+        )
+    else:
+        emit(
+            Stage.GENERATION, "start", f"Generating molecules ({cfg.generator.engine})"
+        )
 
     def on_step(step: int, total: int) -> None:
         emit(
@@ -36,7 +57,7 @@ def run_generation_stage(
         )
         cancel.raise_if_cancelled()
 
-    summary = PipelineRunner(cfg, on_step=on_step).run()
+    summary = PipelineRunner(cfg, on_step=on_step, resume=resume).run()
     result.generation = {
         "total_generated": summary.total_generated,
         "unique_molecules": summary.unique_count,
