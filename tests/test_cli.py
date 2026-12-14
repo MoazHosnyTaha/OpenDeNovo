@@ -32,9 +32,17 @@ def test_cli_validate_config(
     assert "mode=lbdd" in out
 
 
-def test_cli_validate_config_missing_file(tmp_path: Path) -> None:
+def test_cli_validate_config_missing_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = str(tmp_path / "missing.yaml")
+    assert main(["validate-config", missing]) == 2
+    assert "error: Configuration file not found" in capsys.readouterr().err
+
+
+def test_cli_debug_flag_reraises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
-        main(["validate-config", str(tmp_path / "missing.yaml")])
+        main(["--debug", "validate-config", str(tmp_path / "missing.yaml")])
 
 
 def test_cli_prep_ligands(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

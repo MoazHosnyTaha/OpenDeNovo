@@ -9,12 +9,26 @@ import math
 import sys
 from pathlib import Path
 
+from pydantic import ValidationError
 from rdkit import Chem
 
+from opendenovo import __version__
+from opendenovo.automation import (
+    PRESETS,
+    AutoDesigner,
+    AutoError,
+    AutoRequest,
+    ProgressEvent,
+    detect_capabilities,
+    inspect_structure,
+)
 from opendenovo.benchmarking import BenchmarkRunner, load_benchmark_suite
 from opendenovo.config import load_config
+from opendenovo.interactive import InteractiveWizard
 from opendenovo.pipeline import PipelineRunner, build_composite_scorer
 from opendenovo.prep.molecule import MoleculePreparer
+from opendenovo.progress import CampaignCancelled
+from opendenovo.structure.prepare import StructureError
 from opendenovo.triage import TriageRunner
 
 
@@ -126,6 +140,115 @@ def _cmd_benchmark(suite_path: Path, out_dir: Path | None) -> int:
     return 0
 
 
+def _cmd_wizard() -> int:
+    return InteractiveWizard().run()
+
+
+def _cmd_auto(args: argparse.Namespace) -> int:
+    """PDB ID (or file) in, triaged hits out. ``--json`` streams machine events."""
+    if args.list_sites:
+        info = inspect_structure(
+            args.pdb, cache_dir=args.cache_dir, offline=args.offline
+        )
+        if args.json:
+            print(json.dumps({"type": "structure", **info}))
+        else:
+            print(f"{info['pdb_id']}  {info['title']}")
+            print(f"chains: {', '.join(info['chains'])}")
+            for site in info["sites"]:
+                star = " *" if site["key"] == info["recommended_site"] else ""
+                print(
+                    f"  {site['key']:<14} heavy={site['heavy_atoms']:<3} "
+                    f"contacts={site['protein_contacts']:<4}"
+                    f"{' cofactor' if site['is_cofactor'] else ''}{star}"
+                )
+            if not info["sites"]:
+                print("  (no drug-like ligand found)")
+        return 0
+
+    request = AutoRequest(
+        pdb=args.pdb,
+        output_dir=args.out,
+        chain=args.chain,
+        ligand=args.ligand,
+        mode=args.mode,
+        preset=args.preset,
+        device=args.device,
+        engine=args.engine,
+        seed=args.seed,
+        run_triage=not args.no_triage,
+        use_chembl=not args.no_chembl,
+        offline=args.offline,
+        box_padding=args.box_padding,
+        ph=args.ph,
+        n_steps=args.steps,
+        batch_size=args.batch,
+        n_jobs=args.jobs,
+        prior_model=args.prior_model,
+        cache_dir=args.cache_dir,
+    )
+
+    def on_event(event: ProgressEvent) -> None:
+        if args.json:
+            print(json.dumps({"type": "event", **event.to_dict()}), flush=True)
+            return
+        mark = {"warning": "!", "error": "x", "skipped": "-"}.get(event.status, ">")
+        if event.status in {"start", "done", "warning", "error", "skipped"} or (
+            event.stage.value == "generation" and event.fraction is not None
+        ):
+            print(
+                f"[{event.overall * 100:5.1f}%] {mark} {event.stage.value}: "
+                f"{event.message}",
+                flush=True,
+            )
+
+    designer = AutoDesigner(request, on_event=on_event)
+    result = designer.plan_only() if args.plan_only else designer.run()
+    if args.json:
+        print(json.dumps({"type": "result", **result.model_dump(mode="json")}))
+        return 0
+
+    print()
+    print(f"Campaign {result.status}: {result.output_dir}")
+    for d in result.decisions:
+        print(f"  {d.name:<20} {d.value}  ({d.reason})")
+    if result.generation:
+        g = result.generation
+        print(
+            f"  generated {g['unique_molecules']} unique molecules, "
+            f"best score {g['best_score']:.3f}, IntDiv {g['internal_diversity']:.3f}"
+        )
+    if result.triage:
+        print(f"  {result.triage['final_passed']} hits passed all triage filters")
+    if result.report_html:
+        print(f"  report: {result.report_html}")
+    if result.top_hits_csv:
+        print(f"  hits:   {result.top_hits_csv}")
+    return 0
+
+
+def _cmd_doctor() -> int:
+    """Show which tools/hardware were detected and what each unlocks."""
+    caps = detect_capabilities()
+    rows = [
+        ("GPU (CUDA)", caps.gpu_name or None, "GPU engines, REINVENT 4"),
+        ("Uni-Dock", caps.unidock, "structure-based docking"),
+        ("Open Babel", caps.obabel, "receptor PDBQT preparation"),
+        ("GNINA", caps.gnina, "CNN re-scoring in triage"),
+        ("PLIP", caps.plip, "interaction profiling in triage"),
+        ("AiZynthFinder", caps.aizynthcli, "retrosynthesis in triage"),
+        ("REINVENT 4", caps.reinvent, "RL generator"),
+        ("REINVENT prior", caps.reinvent_prior, "required by REINVENT 4"),
+        ("ROSHAMBO", "installed" if caps.roshambo else None, "GPU shape scoring"),
+    ]
+    for name, found, unlocks in rows:
+        status = f"OK   {found}" if found else "--   not found"
+        print(f"{name:<16} {status}  [{unlocks}]")
+    modes = ["lbdd"] + (["sbdd", "hybrid"] if caps.can_dock else [])
+    print(f"\nAvailable modes: {', '.join(modes)}")
+    return 0
+
+
 def _cmd_reinvent_score(config_path: Path) -> int:
     """REINVENT 4 ExternalProcess stdin->stdout JSON scoring bridge."""
     cfg = load_config(config_path)
@@ -155,7 +278,72 @@ def build_parser() -> argparse.ArgumentParser:
         prog="opendenovo",
         description="Unified open-source de novo drug design CLI.",
     )
+    parser.add_argument(
+        "--version", action="version", version=f"opendenovo {__version__}"
+    )
+    parser.add_argument(
+        "--debug", action="store_true", help="Show full tracebacks on errors."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_auto = sub.add_parser(
+        "auto",
+        help="Fully automatic campaign from a PDB ID (or local .pdb file).",
+        description="Download the structure, find the binding site, prepare the "
+        "receptor, fetch known actives, choose settings, generate and triage.",
+    )
+    p_auto.add_argument("pdb", help="PDB ID (e.g. 1AQ1) or path to a .pdb file.")
+    p_auto.add_argument("--out", type=Path, default=None, help="Output directory.")
+    p_auto.add_argument("--chain", default=None, help="Receptor chain (default auto).")
+    p_auto.add_argument(
+        "--ligand", default=None, help="Binding-site ligand RES[:CHAIN[:SEQ]]."
+    )
+    p_auto.add_argument(
+        "--mode", choices=["auto", "sbdd", "lbdd", "hybrid"], default="auto"
+    )
+    p_auto.add_argument(
+        "--preset",
+        choices=list(PRESETS),
+        default="standard",
+        help="Effort: "
+        + "; ".join(f"{k} = {v.description}" for k, v in PRESETS.items()),
+    )
+    p_auto.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto")
+    p_auto.add_argument(
+        "--engine", choices=["auto", "genetic_brics", "reinvent4"], default="auto"
+    )
+    p_auto.add_argument("--seed", type=int, default=42)
+    p_auto.add_argument(
+        "--steps", type=int, default=None, help="Override preset steps."
+    )
+    p_auto.add_argument("--batch", type=int, default=None, help="Override batch size.")
+    p_auto.add_argument("--jobs", type=int, default=4, help="CPU worker processes.")
+    p_auto.add_argument("--box-padding", type=float, default=6.0)
+    p_auto.add_argument("--ph", type=float, default=7.4)
+    p_auto.add_argument("--prior-model", type=Path, default=None)
+    p_auto.add_argument("--cache-dir", type=Path, default=None)
+    p_auto.add_argument("--no-triage", action="store_true")
+    p_auto.add_argument("--no-chembl", action="store_true")
+    p_auto.add_argument("--offline", action="store_true", help="No network access.")
+    p_auto.add_argument(
+        "--plan-only", action="store_true", help="Prepare and plan, do not generate."
+    )
+    p_auto.add_argument(
+        "--list-sites", action="store_true", help="List ligand binding sites and exit."
+    )
+    p_auto.add_argument(
+        "--json", action="store_true", help="Emit JSON-lines events (for GUIs)."
+    )
+
+    sub.add_parser(
+        "doctor", help="Report detected tools/hardware and what they unlock."
+    )
+
+    sub.add_parser(
+        "wizard",
+        aliases=["interactive"],
+        help="Launch the colorful interactive configuration & execution wizard.",
+    )
 
     p_val = sub.add_parser(
         "validate-config", help="Validate a master YAML configuration."
@@ -224,6 +412,42 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        return _dispatch(args)
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+    except CampaignCancelled:
+        print("Campaign cancelled.", file=sys.stderr)
+        return 130
+    except (
+        StructureError,
+        AutoError,
+        FileNotFoundError,
+        ValidationError,
+        ValueError,
+        RuntimeError,
+    ) as exc:
+        if args.debug:
+            raise
+        message = str(exc).strip().splitlines()
+        print(
+            f"error: {message[0] if message else type(exc).__name__}", file=sys.stderr
+        )
+        if isinstance(exc, ValidationError):
+            for err in exc.errors():
+                loc = ".".join(str(part) for part in err["loc"])
+                print(f"  - {loc}: {err['msg']}", file=sys.stderr)
+        return 2
+
+
+def _dispatch(args: argparse.Namespace) -> int:
+    if args.command == "auto":
+        return _cmd_auto(args)
+    if args.command == "doctor":
+        return _cmd_doctor()
+    if args.command in {"wizard", "interactive"}:
+        return _cmd_wizard()
     if args.command == "validate-config":
         return _cmd_validate_config(args.config)
     if args.command == "prep-ligands":
