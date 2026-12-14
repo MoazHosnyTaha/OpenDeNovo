@@ -15,7 +15,7 @@ from test_viewer_scene import run_with_pose  # noqa: F401
 pytest.importorskip("PySide6.QtWidgets")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent  # noqa: E402
+from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from opendenovo.automation import Capabilities  # noqa: E402
@@ -1083,3 +1083,95 @@ def test_viewer_page_loads_in_webengine(app: QApplication) -> None:
         app.processEvents()
         time.sleep(0.05)
     assert result == ["object function"]
+
+
+# ------------------------------------------------------------------ report, about
+def test_report_page_lists_runs_figures_and_writes_a_document(
+    app: QApplication, tmp_path: Path
+) -> None:
+    pytest.importorskip("docx")
+    from docx import Document
+
+    from opendenovo.gui.report_page import ReportPage
+
+    folder = _finished_run(tmp_path)
+    page = ReportPage()
+    assert not page.create_btn.isEnabled()
+    page.set_folder(tmp_path)
+    assert page.run_box.count() == 1 and page.run_path() == folder
+    ids = page.chosen_figures()
+    assert {"funnel", "score_progression"} <= set(
+        ids
+    ) and "docking_distribution" not in ids
+    greyed = [
+        page.figures.item(i)
+        for i in range(page.figures.count())
+        if not page.figures.item(i).flags() & Qt.ItemFlag.ItemIsUserCheckable
+    ]
+    assert greyed and "Not available" in greyed[0].toolTip()
+    page._check_all(False)
+    assert page.chosen_figures() == []
+    page._check_all(True)
+
+    page.title_edit.setText("My title")
+    page.dpi_box.setCurrentIndex(0)
+    page.hits_spin.setValue(3)
+    out = tmp_path / "out" / "r.docx"
+    created: list[str] = []
+    page.created.connect(created.append)
+    page.create(out)
+    assert not page.create_btn.isEnabled()  # Busy while it builds.
+    assert page.runner.job is not None and page.runner.job.join(120)
+    for _ in range(50):
+        app.processEvents()
+        if created:
+            break
+    assert (
+        created == [str(out)]
+        and page.open_btn.isEnabled()
+        and "Saved" in page.status.text()
+    )
+    assert Document(str(out)).paragraphs[0].text == "My title"
+
+
+def test_report_page_without_runs_explains_itself(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from opendenovo.gui.report_page import ReportPage
+
+    page = ReportPage()
+    page.set_folder(tmp_path)
+    assert page.run_path() is None and "No finished run" in page.status.text()
+    assert not page.create_btn.isEnabled()
+
+
+def test_about_page_shows_and_searches_the_guide(app: QApplication) -> None:
+    from opendenovo.gui.about_page import AboutPage
+    from opendenovo.service.guide import sections
+
+    page = AboutPage()
+    assert page.listing.count() == len(sections()) >= 10
+    assert "OpenDeNovo" in page.browser.toPlainText()
+    assert page.show_section("settings") and "Recommended" in page.browser.toPlainText()
+    page.search_box.setText("checkpoint")
+    titles = [page.listing.item(i).text() for i in range(page.listing.count())]
+    assert titles and titles[0].startswith("Runs") and len(titles) < len(sections())
+    page.search_box.setText("zzzzqqq")
+    assert page.listing.count() == 0 and "Nothing" in page.browser.toPlainText()
+
+
+def test_main_window_has_real_report_and_about_pages(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from opendenovo.gui.about_page import AboutPage
+    from opendenovo.gui.report_page import ReportPage
+
+    win = MainWindow()
+    try:
+        assert isinstance(win.pages["report"], ReportPage)
+        assert isinstance(win.pages["about"], AboutPage)
+        win.show_page("report")
+        win.show_page("about")
+        win.toggle_theme()  # The guide restyles without error.
+    finally:
+        win.deleteLater()

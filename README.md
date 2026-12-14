@@ -101,11 +101,22 @@ result.to_dict()                         # JSON-serialisable; also in campaign.j
 * **Cancellation**: cooperative via `CancelToken`; recorded as `status: "cancelled"`.
 * **Errors**: `AutoError` / `StructureError` carry user-facing messages.
 * **Desktop app**: `pip install "opendenovo[gui]"` then `opendenovo gui [config.yaml]`.
-  Enter a PDB ID and press *Auto-suggest settings*; every setting of all three
-  workflows (structure-based, ligand-based, hybrid) is then a form field with help,
-  units and live validation, scoring objectives are editable, runs show progress and
-  have a Stop button, and finished campaigns open as a table of structures, scores and
-  docked poses. Configurations open and save as the same YAML the CLI uses.
+  A colourful app with light and dark themes and a left-hand rail of pages:
+  * **Dashboard**: runs, best scores and what your computer can do.
+  * **Workflow**: choose structure-based, ligand-based or hybrid, then step through
+    parameter pages. Every setting offers choices with a *Recommended* one (and the
+    reason, tuned to your GPU and installed tools) or a custom value.
+  * **Runs**: every run as a card with progress, a live log, **Stop**, **Continue** and
+    **Add steps** (take a 300-step run to 500 without starting over). Progress is
+    checkpointed at every step, so a closed app or a crash can be continued too.
+  * **Results**: hits table, twelve publication-style figures (PNG/SVG/PDF at 150–600 dpi)
+    and a 3D viewer of each docked pose with hydrogen bonds, hydrophobic contacts,
+    π-stacking and salt bridges (3Dmol.js is bundled; no network needed).
+  * **Report**: a Word file with summary, methods written from the settings that were
+    really used, results tables and figures, limitations, reproducibility details and
+    references for the tools used (`pip install "opendenovo[report]"` without the GUI).
+  * **About**: searchable guide with best settings and why, troubleshooting and a glossary.
+  Configurations open and save as the same YAML the CLI uses.
 * **Full control panel API** (`opendenovo.service`): `config_form_schema()` (every
   setting with label, help, unit, group, bounds, advanced flag and per-mode sections),
   `default_config(mode)`, `validate_config(data)` (errors by field path, never raises),

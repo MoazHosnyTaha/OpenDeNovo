@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtGui import QColor, QPalette
@@ -12,6 +13,9 @@ from opendenovo.gui.settings import store as _store
 
 #: Accent per workflow, used for cards, badges and charts.
 WORKFLOW_COLORS = {"sbdd": "#3b82f6", "lbdd": "#10b981", "hybrid": "#8b5cf6"}
+
+
+_CHECK = (Path(__file__).resolve().parent.parent / "assets" / "check.svg").as_posix()
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +152,9 @@ QCheckBox::indicator {{
     width: 16px; height: 16px; border-radius: 4px;
     border: 2px solid {p.muted}; background: {p.surface};
 }}
-QCheckBox::indicator:checked {{ background: {p.accent}; border-color: {p.accent}; }}
+QCheckBox::indicator:checked {{
+    background: {p.accent}; border-color: {p.accent}; image: url({_CHECK});
+}}
 QProgressBar {{
     background: {p.surface2}; border: none; border-radius: 7px; height: 14px;
     text-align: center; color: {p.text};
