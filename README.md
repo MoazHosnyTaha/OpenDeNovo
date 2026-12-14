@@ -100,6 +100,14 @@ result.to_dict()                         # JSON-serialisable; also in campaign.j
   references → plan → generation → triage → done.
 * **Cancellation**: cooperative via `CancelToken`; recorded as `status: "cancelled"`.
 * **Errors**: `AutoError` / `StructureError` carry user-facing messages.
+* **Full control panel API** (`opendenovo.service`): `config_form_schema()` (every
+  setting with label, help, unit, group, bounds, advanced flag and per-mode sections),
+  `default_config(mode)`, `validate_config(data)` (errors by field path, never raises),
+  `suggest_config(request)` (the planner's config with reasons, no generation),
+  `run_config(config, on_event, cancel)` / `config_job(...)` / `auto_job(...)` (any
+  configuration with progress events and Stop; `BackgroundJob` runs them in a thread),
+  `prepare_structure(request)` (target step alone), and for results
+  `list_campaigns(folder)`, `load_hits(path)`, `depict_smiles()`, `pose_molblock()`.
 * **Shell integration**: `opendenovo auto … --json` streams the events as JSON lines and ends
   with `{"type": "result", …}`; `--list-sites --json` returns the site-picker payload;
   `opendenovo doctor` reports capabilities.
