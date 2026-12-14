@@ -15,6 +15,7 @@ from typing import Any
 
 from rdkit import Chem
 
+from opendenovo._proc import run_command
 from opendenovo.config import TriageConfig
 from opendenovo.triage.filters import TriagedMolecule
 
@@ -154,7 +155,9 @@ class AiZynthFinderRunner:
         ]
 
     def _run_aizynth(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return run_command(
+            cmd, timeout=self.triage.tool_timeout_seconds, label="AiZynthFinder"
+        )
 
     def evaluate(self, records: Sequence[TriagedMolecule]) -> float:
         """Run retrosynthesis in-place on top-K hits and return solved fraction."""

@@ -12,6 +12,7 @@ import numpy as np
 from rdkit import Chem
 from rdkit.Chem.Scaffolds import MurckoScaffold
 
+from opendenovo.progress import StepCallback
 from opendenovo.scoring.base import CompositeScorer
 
 
@@ -98,5 +99,10 @@ class BaseGenerator(ABC):
         self,
         scorer: CompositeScorer,
         output_dir: Path,
+        on_step: StepCallback | None = None,
     ) -> list[GenerationRecord]:
-        """Run iterative generation and return evaluated molecule records."""
+        """Run iterative generation and return evaluated molecule records.
+
+        ``on_step(step, total)`` is invoked after each step when the engine runs
+        in-process; it may raise ``CampaignCancelled`` to abort the run.
+        """

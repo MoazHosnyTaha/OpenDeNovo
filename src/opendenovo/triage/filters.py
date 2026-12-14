@@ -159,26 +159,28 @@ def compute_pareto_ranks(
         dtype=np.float64,
     )
 
-    remaining = set(range(n))
+    # dominated_by[i, j] is True when record j dominates record i (>= everywhere,
+    # > somewhere). Built in row chunks to bound peak memory, then fronts are peeled
+    # off by repeatedly removing records nobody left dominates: O(n^2) overall.
+    dominated_by = np.zeros((n, n), dtype=bool)
+    step = max(1, 4_000_000 // max(1, n * matrix.shape[1]))
+    for start in range(0, n, step):
+        block = matrix[start : start + step, None, :]  # (b, 1, k)
+        ge = np.all(matrix[None, :, :] >= block, axis=2)
+        gt = np.any(matrix[None, :, :] > block, axis=2)
+        dominated_by[start : start + step] = ge & gt
+
+    dominators_left = dominated_by.sum(axis=1)
+    unassigned = np.ones(n, dtype=bool)
     rank = 1
-    while remaining:
-        front: list[int] = []
-        rem_list = sorted(remaining)
-        for i in rem_list:
-            dominated = False
-            vi = matrix[i]
-            for j in rem_list:
-                if i == j:
-                    continue
-                vj = matrix[j]
-                if np.all(vj >= vi) and np.any(vj > vi):
-                    dominated = True
-                    break
-            if not dominated:
-                front.append(i)
+    while unassigned.any():
+        front = np.flatnonzero(unassigned & (dominators_left == 0))
+        if front.size == 0:  # Defensive: cannot happen for a strict partial order.
+            front = np.flatnonzero(unassigned)
         for idx in front:
-            records[idx].pareto_rank = rank
-            remaining.remove(idx)
+            records[int(idx)].pareto_rank = rank
+        unassigned[front] = False
+        dominators_left = dominators_left - dominated_by[:, front].sum(axis=1)
         rank += 1
 
 

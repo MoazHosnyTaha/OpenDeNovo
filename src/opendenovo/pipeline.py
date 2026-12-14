@@ -14,8 +14,13 @@ import numpy as np
 from rdkit import Chem, DataStructs
 from rdkit.Chem import rdFingerprintGenerator
 
-from opendenovo.config import PipelineConfig, ScorerComponentConfig
+from opendenovo.config import (
+    MoleculePrepConfig,
+    PipelineConfig,
+    ScorerComponentConfig,
+)
 from opendenovo.generators import GenerationRecord, build_generator
+from opendenovo.progress import StepCallback
 from opendenovo.scoring import CompositeScorer, ScorerRegistry
 
 
@@ -59,12 +64,39 @@ def compute_internal_diversity(
     return float(1.0 - np.mean(sims)) if sims else 0.0
 
 
+def _docking_prep_config(config: PipelineConfig) -> MoleculePrepConfig:
+    """Carry the user's protonation/embedding settings into the docking scorer.
+
+    Property filters (PAINS, MW, logP) are deliberately relaxed: rejecting a molecule
+    inside the scorer would just turn it into a NaN reward, and drug-likeness is
+    already handled by the QED component and the triage funnel.
+    """
+    return config.prep.model_copy(
+        update={
+            "generate_3d": True,
+            "max_variants": 1,
+            "filter_pains": False,
+            "mw_range": (50.0, 1200.0),
+            "logp_range": (-5.0, 10.0),
+        }
+    )
+
+
 def build_composite_scorer(config: PipelineConfig) -> CompositeScorer:
     """Build CompositeScorer while injecting mode-level SBDD/LBDD paths."""
     enriched_components: list[tuple[Any, float]] = []
     for comp in config.scoring:
         params = dict(comp.params)
         key = comp.name.lower()
+
+        # Honor lbdd.shape_engine: a "roshambo" component runs the pure-RDKit scorer
+        # when the user selected the rdkit_shape engine.
+        if (
+            key == "roshambo"
+            and config.lbdd is not None
+            and config.lbdd.shape_engine == "rdkit_shape"
+        ):
+            key = "rdkit_shape"
 
         if key == "unidock" and config.sbdd is not None:
             params.setdefault("receptor_path", config.sbdd.receptor_path)
@@ -76,6 +108,9 @@ def build_composite_scorer(config: PipelineConfig) -> CompositeScorer:
             params.setdefault("num_modes", config.sbdd.num_modes)
             params.setdefault("unidock_executable", config.sbdd.unidock_executable)
             params.setdefault("obabel_executable", config.sbdd.obabel_executable)
+            params.setdefault("timeout_seconds", config.sbdd.docking_timeout_seconds)
+            params.setdefault("n_jobs", config.n_jobs)
+            params.setdefault("prep_config", _docking_prep_config(config))
 
         if key in {"roshambo", "rdkit_shape", "scaffold_novelty"} and config.lbdd:
             params.setdefault(
@@ -84,6 +119,8 @@ def build_composite_scorer(config: PipelineConfig) -> CompositeScorer:
             if key == "roshambo":
                 params.setdefault("device", config.device)
                 params.setdefault("use_color", config.lbdd.use_pharmacophore)
+            if key == "rdkit_shape" and not config.lbdd.use_pharmacophore:
+                params.setdefault("pharmacophore_weight", 0.0)
             params.setdefault("random_seed", config.random_seed)
 
         if key == "qsar" and config.lbdd is not None:
@@ -92,7 +129,7 @@ def build_composite_scorer(config: PipelineConfig) -> CompositeScorer:
             params.setdefault("random_seed", config.random_seed)
 
         enriched_cfg = ScorerComponentConfig(
-            name=comp.name,
+            name=key,
             weight=comp.weight,
             transform=comp.transform,
             low=comp.low,
@@ -107,8 +144,13 @@ def build_composite_scorer(config: PipelineConfig) -> CompositeScorer:
 class PipelineRunner:
     """Executes SBDD, LBDD, or Hybrid de novo design end-to-end."""
 
-    def __init__(self, config: PipelineConfig) -> None:
+    def __init__(
+        self,
+        config: PipelineConfig,
+        on_step: StepCallback | None = None,
+    ) -> None:
         self.config = config
+        self.on_step = on_step
 
     def run(self) -> RunSummary:
         start = time.perf_counter()
@@ -117,7 +159,7 @@ class PipelineRunner:
 
         scorer = build_composite_scorer(self.config)
         generator = build_generator(self.config)
-        records = generator.run(scorer=scorer, output_dir=out_dir)
+        records = generator.run(scorer=scorer, output_dir=out_dir, on_step=self.on_step)
 
         csv_path = out_dir / "generated_molecules.csv"
         self._export_records(records, csv_path)
@@ -157,7 +199,11 @@ class PipelineRunner:
                     "penalized_score": round(rec.penalized_score, 6),
                 }
                 for name in comp_names:
-                    row[name] = round(rec.component_scores.get(name, 0.0), 6)
+                    # A component that produced no value (e.g. a failed docking has no
+                    # ``unidock_raw``) must stay empty; writing 0.0 would be read back
+                    # as a real measurement (0 kcal/mol) by the benchmark metrics.
+                    value = rec.component_scores.get(name)
+                    row[name] = "" if value is None else round(value, 6)
                 writer.writerow(row)
 
     def _summarize(

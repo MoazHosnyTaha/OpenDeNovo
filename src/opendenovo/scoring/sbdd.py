@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 from rdkit import Chem
 
+from opendenovo._proc import run_command
 from opendenovo.config import MoleculePrepConfig, TransformType
 from opendenovo.prep.molecule import MoleculePreparer
 from opendenovo.scoring.base import BaseScorer, ScorerRegistry
@@ -28,6 +29,15 @@ _SDF_SCORE_PROPS = (
     "score",
     "VINA_SCORE",
 )
+
+
+def _first_line(text: str) -> str:
+    """First informative line of a tool's output (drops banners and boilerplate)."""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line:
+            return line.removeprefix("An error occurred:").strip() or line
+    return "no error output"
 
 
 def parse_pdbqt_affinity(path: Path) -> float | None:
@@ -98,11 +108,10 @@ def _mol_to_pdbqt(
     if obabel_bin is None:
         return False
 
-    proc = subprocess.run(
+    proc = run_command(
         [obabel_bin, str(sdf_path), "-O", str(pdbqt_path)],
-        capture_output=True,
-        text=True,
-        check=False,
+        timeout=120,
+        label="Open Babel",
     )
     return (
         proc.returncode == 0 and pdbqt_path.is_file() and pdbqt_path.stat().st_size > 0
@@ -129,6 +138,8 @@ class UniDockScorer(BaseScorer):
         ligand_format: str = "pdbqt",
         keep_poses_dir: str | Path | None = None,
         prep_config: MoleculePrepConfig | None = None,
+        timeout_seconds: int = 3600,
+        n_jobs: int = 1,
         transform: TransformType = TransformType.REVERSE_SIGMOID,
         low: float = -12.0,
         high: float = -5.0,
@@ -148,6 +159,9 @@ class UniDockScorer(BaseScorer):
         self.obabel_executable = obabel_executable
         self.ligand_format = ligand_format.lower()
         self.keep_poses_dir = Path(keep_poses_dir) if keep_poses_dir else None
+        self.timeout_seconds = int(timeout_seconds)
+        self.last_error: str | None = None
+        self.n_jobs = max(1, int(n_jobs))
         prep_cfg = prep_config or MoleculePrepConfig(
             generate_3d=True,
             max_variants=1,
@@ -198,7 +212,7 @@ class UniDockScorer(BaseScorer):
     ) -> dict[int, Path]:
         """Prepare 3D ligand files (PDBQT or SDF) and return index -> path map."""
         ligand_files: dict[int, Path] = {}
-        prepared = self.preparer.prepare_batch(smiles_list)
+        prepared = self.preparer.prepare_batch(smiles_list, n_jobs=self.n_jobs)
 
         for idx, rec in enumerate(prepared):
             if not rec.passed or not rec.mols_3d:
@@ -225,7 +239,7 @@ class UniDockScorer(BaseScorer):
 
     def _run_unidock(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
         """Execute Uni-Dock subprocess."""
-        return subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return run_command(cmd, timeout=self.timeout_seconds, label="Uni-Dock")
 
     def _extract_energy(self, out_dir: Path, input_file: Path) -> float | None:
         """Locate and parse Uni-Dock output file for a given input ligand."""
@@ -280,11 +294,11 @@ class UniDockScorer(BaseScorer):
             cmd = self.build_command(index_file, out_dir)
             proc = self._run_unidock(cmd)
             if proc.returncode != 0:
+                self.last_error = _first_line(proc.stderr or proc.stdout)
                 logger.warning(
-                    "Uni-Dock exited with code %s: %s",
-                    proc.returncode,
-                    proc.stderr.strip(),
+                    "Uni-Dock exited with code %s: %s", proc.returncode, self.last_error
                 )
+                logger.debug("Full Uni-Dock stderr:\n%s", proc.stderr)
                 return scores
 
             for idx, lig_path in ligand_files.items():

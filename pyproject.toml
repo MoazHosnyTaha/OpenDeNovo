@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "opendenovo"
-version = "0.4.0"
+dynamic = ["version"]
 description = "Unified open-source framework for structure-based, ligand-based, and hybrid de novo drug design."
 readme = "README.md"
 license = "Apache-2.0"
@@ -26,7 +26,9 @@ dependencies = [
     "pydantic>=2.7.0",
     "PyYAML>=6.0.1",
     "rdkit>=2025.3.1",
+    "rich>=13.7.0",
     "scikit-learn>=1.4.0",
+    "scipy>=1.11.0",
 ]
 
 [project.optional-dependencies]
@@ -45,6 +47,9 @@ dev = [
 
 [project.scripts]
 opendenovo = "opendenovo.cli:main"
+
+[tool.hatch.version]
+path = "src/opendenovo/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/opendenovo"]
@@ -66,4 +71,5 @@ line-ending = "auto"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra -q"
