@@ -53,6 +53,17 @@ class DiversityFilter:
         self.seen_smiles: set[str] = set()
         self.scaffold_counts: Counter[str] = Counter()
 
+    def state_dict(self) -> dict[str, object]:
+        """What the filter remembers, as JSON-friendly data (for checkpoints)."""
+        return {
+            "seen_smiles": sorted(self.seen_smiles),
+            "scaffold_counts": dict(self.scaffold_counts),
+        }
+
+    def load_state(self, state: dict[str, object]) -> None:
+        self.seen_smiles = set(state.get("seen_smiles", []))  # type: ignore[call-overload]
+        self.scaffold_counts = Counter(state.get("scaffold_counts", {}))  # type: ignore[call-overload]
+
     def apply(
         self,
         smiles_list: Sequence[str],
@@ -100,9 +111,12 @@ class BaseGenerator(ABC):
         scorer: CompositeScorer,
         output_dir: Path,
         on_step: StepCallback | None = None,
+        resume: bool = False,
     ) -> list[GenerationRecord]:
         """Run iterative generation and return evaluated molecule records.
 
         ``on_step(step, total)`` is invoked after each step when the engine runs
-        in-process; it may raise ``CampaignCancelled`` to abort the run.
+        in-process; it may raise ``CampaignCancelled`` to abort the run. With
+        ``resume`` the engine continues from the checkpoint in ``output_dir`` (and may
+        run more steps than before); without it any old checkpoint is discarded.
         """

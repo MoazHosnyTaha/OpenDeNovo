@@ -44,10 +44,16 @@ class _ConfigRun:
     """Emits events with a 0..1 overall bar for a generation (+ triage) run."""
 
     def __init__(
-        self, out_dir: Path, sink: EventSink | None, with_triage: bool
+        self,
+        out_dir: Path,
+        sink: EventSink | None,
+        with_triage: bool,
+        append: bool = False,
     ) -> None:
         self._sink = sink
-        self._log = (out_dir / "events.jsonl").open("w", encoding="utf-8")
+        self._log = (out_dir / "events.jsonl").open(
+            "a" if append else "w", encoding="utf-8"
+        )
         self._overall = 0.0
         self._share = _GENERATION_SHARE if with_triage else 1.0
         self._with_triage = with_triage
@@ -100,8 +106,14 @@ def run_config(
     on_event: EventSink | None = None,
     cancel: CancelToken | None = None,
     run_triage: bool = True,
+    resume: bool = False,
 ) -> CampaignResult:
     """Run generation (and triage) for any configuration, with events and Stop.
+
+    ``resume=True`` continues the run saved in ``config.output_dir``: after a Stop or a
+    crash it picks up at the last finished step, and a finished run can be *extended*
+    by raising ``generator.n_steps`` (300 → 500 runs 200 more). Only the number of steps
+    may change; anything else needs a new run.
 
     ``source`` is a validated config, a dict, YAML text, or a YAML file path. Outputs
     go to ``config.output_dir``; ``campaign.json`` and ``events.jsonl`` are written
@@ -118,7 +130,7 @@ def run_config(
     if not (isinstance(source, Path) and source.resolve() == config_path):
         save_config(cfg, config_path)
 
-    run = _ConfigRun(out_dir, on_event, run_triage)
+    run = _ConfigRun(out_dir, on_event, run_triage, append=resume)
     result = CampaignResult(
         status="failed",
         kind="config",
@@ -134,7 +146,7 @@ def run_config(
     start = time.perf_counter()
     try:
         token.raise_if_cancelled()
-        molecules_csv = run_generation_stage(cfg, result, run.emit, token)
+        molecules_csv = run_generation_stage(cfg, result, run.emit, token, resume)
         token.raise_if_cancelled()
         if run_triage:
             run_triage_stage(cfg, result, run.emit, molecules_csv, out_dir / "triage")
@@ -339,11 +351,12 @@ def config_job(
     on_done: Callable[[BackgroundJob[CampaignResult]], None] | None = None,
     run_triage: bool = True,
     start: bool = True,
+    resume: bool = False,
 ) -> BackgroundJob[CampaignResult]:
     """A configuration run in a background thread."""
 
     def task(sink: EventSink, cancel: CancelToken) -> CampaignResult:
-        return run_config(source, sink, cancel, run_triage)
+        return run_config(source, sink, cancel, run_triage, resume)
 
     return _job(task, on_event, on_done, "opendenovo-config", start)
 
