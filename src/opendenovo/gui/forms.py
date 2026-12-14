@@ -14,9 +14,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from opendenovo.gui.choices import ChoiceRow
+from opendenovo.gui.context import CapabilityStore
 from opendenovo.gui.editors import Editor, build_editor
 from opendenovo.gui.model import ConfigModel
 from opendenovo.service import ValidationReport
+from opendenovo.service.recommendations import recommend
 
 
 def _label_text(field: dict[str, Any]) -> str:
@@ -31,10 +34,16 @@ class SectionForm(QWidget):
     here is specific to any one setting.
     """
 
-    def __init__(self, model: ConfigModel, section: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        model: ConfigModel,
+        section: dict[str, Any],
+        store: CapabilityStore | None = None,
+    ) -> None:
         super().__init__()
         self.model = model
         self.section = section
+        self.store = store
         self.rows: dict[str, tuple[QLabel, Editor, dict[str, Any]]] = {}
         self._show_advanced = False
 
@@ -45,7 +54,7 @@ class SectionForm(QWidget):
         for field in section["fields"]:
             name = field.get("group") or section["title"]
             if name not in groups:
-                box = QGroupBox(name)
+                box = QGroupBox(name.replace("&", "&&"))  # "&" would be a mnemonic
                 form = QFormLayout(box)
                 form.setFieldGrowthPolicy(
                     QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
@@ -55,7 +64,12 @@ class SectionForm(QWidget):
                 groups[name], boxes[name] = form, box
             label = QLabel(_label_text(field))
             label.setToolTip(field["help"])
-            editor = build_editor(field)
+            rec = recommend(field["path"], self._context())
+            editor = (
+                ChoiceRow(field, rec)
+                if rec is not None and field["kind"] != "tuple"
+                else build_editor(field)
+            )
             editor.setToolTip(field["help"])
             editor.valueChanged.connect(self._on_edit)
             groups[name].addRow(label, editor)
@@ -64,6 +78,8 @@ class SectionForm(QWidget):
         layout.addStretch(1)
         model.changed.connect(self._on_model_changed)
         model.validated.connect(self.show_problems)
+        if store is not None:
+            store.changed.connect(lambda _caps: self._refresh_recommendations())
         self.refresh()
         self.show_problems(model.report)
 
@@ -75,7 +91,24 @@ class SectionForm(QWidget):
                 self.model.set(path, editor.value())
                 return
 
+    def _context(self) -> Any:
+        engine = self.model.get("generator.engine", "genetic_brics")
+        if self.store is not None:
+            return self.store.context(self.model.mode, engine)
+        from opendenovo.service.recommendations import Context
+
+        return Context(mode=self.model.mode, engine=engine)
+
+    def _refresh_recommendations(self) -> None:
+        ctx = self._context()
+        for path, (_, editor, _field) in self.rows.items():
+            if isinstance(editor, ChoiceRow):
+                rec = recommend(path, ctx)
+                if rec is not None:
+                    editor.set_recommendation(rec)
+
     def _on_model_changed(self, path: str) -> None:
+        self._refresh_recommendations()  # The mode or engine may have changed.
         if path == "" or path in self.rows:
             self.refresh()
         else:

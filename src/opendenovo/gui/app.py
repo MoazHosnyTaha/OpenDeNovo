@@ -23,8 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from opendenovo import __version__
+from opendenovo.gui.context import CapabilityStore
 from opendenovo.gui.dashboard import DashboardPage
-from opendenovo.gui.editor_page import EditorPage
 from opendenovo.gui.icons import make_icon
 from opendenovo.gui.jobs import JobRunner
 from opendenovo.gui.model import ConfigModel
@@ -32,6 +32,7 @@ from opendenovo.gui.results_page import ResultsPage
 from opendenovo.gui.run_page import RunPage
 from opendenovo.gui.theme import ThemeManager
 from opendenovo.gui.widgets import label
+from opendenovo.gui.workflow_page import WorkflowPage
 
 #: (key, icon, caption) of the rail, top to bottom.
 PAGES = (
@@ -67,8 +68,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"OpenDeNovo {__version__}")
         self.resize(1280, 860)
 
-        self.dashboard = DashboardPage()
-        self.editor = EditorPage(self.model, self.runner)
+        self.store = CapabilityStore(self)
+        self.dashboard = DashboardPage(self.store)
+        self.editor = WorkflowPage(self.model, self.runner, self.store)
+        self.editor.start_requested.connect(self._start_run)
         self.run_page = RunPage(self.model, self.runner)
         self.results_page = ResultsPage(self.model)
         self.pages: dict[str, QWidget] = {
@@ -149,12 +152,17 @@ class MainWindow(QMainWindow):
 
     def _quick_start(self, pdb: str) -> None:
         self.editor.target_page.pdb.setText(pdb)
-        self.editor.show_page("target")
+        self.editor.show_wizard("target")
         self.show_page("workflow")
 
     def _choose_workflow(self, mode: str) -> None:
         self.model.set_mode(mode)
+        self.editor.show_wizard("setup")
         self.show_page("workflow")
+
+    def _start_run(self) -> None:
+        self.show_page("runs")
+        self.run_page.start()
 
     def _open_campaign(self, path: str) -> None:
         self.results_page.set_folder(path)
@@ -278,6 +286,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot open", str(exc))
             return False
         self._update_title()
+        self.editor.show_wizard("review")
         self.show_page("workflow")
         return True
 

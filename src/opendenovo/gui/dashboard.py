@@ -16,10 +16,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from opendenovo.automation.capabilities import Capabilities, detect_capabilities
+from opendenovo.automation.capabilities import Capabilities
 from opendenovo.gui import settings
+from opendenovo.gui.context import CapabilityStore
 from opendenovo.gui.forms import scrollable
-from opendenovo.gui.jobs import JobRunner
 from opendenovo.gui.theme import WORKFLOW_COLORS
 from opendenovo.gui.widgets import Badge, Card, LineChart, StatTile, label
 from opendenovo.service import list_campaigns, load_hits, load_score_history
@@ -63,11 +63,11 @@ class DashboardPage(QWidget):
     open_campaign = Signal(str)  # Campaign folder
     workspace_changed = Signal(str)
 
-    def __init__(self) -> None:
+    def __init__(self, store: CapabilityStore | None = None) -> None:
         super().__init__()
         self.setObjectName("page")
-        self._probe = JobRunner(self)
-        self._probe.finished.connect(self._on_probe_done)
+        self.store = store or CapabilityStore(self)
+        self.store.changed.connect(self.show_capabilities)
         self._campaigns: list[dict[str, Any]] = []
         self._tip = 0
 
@@ -177,7 +177,10 @@ class DashboardPage(QWidget):
         outer.addWidget(scrollable(inner))
         self.set_active_runs([])
         self.refresh()
-        self._probe_system()
+        if self.store.caps is not None:
+            self.show_capabilities(self.store.caps)
+        else:
+            self.store.ensure()
 
     # ------------------------------------------------------------------ data
     def refresh(self) -> None:
@@ -267,16 +270,6 @@ class DashboardPage(QWidget):
                 self._clear(item.layout())
 
     # ----------------------------------------------------------------- system
-    def _probe_system(self) -> None:
-        if not self._probe.busy:
-            self._probe.run(lambda emit, cancel: detect_capabilities(), "probe")
-
-    def _on_probe_done(self, job: Any) -> None:
-        if job.state != "completed":
-            self.system_note.setText(f"Could not inspect the system: {job.error}")
-            return
-        self.show_capabilities(job.result)
-
     def show_capabilities(self, caps: Capabilities) -> None:
         self._clear(self.system_grid)
         for r, (name, ok, detail) in enumerate(_tool_rows(caps)):
