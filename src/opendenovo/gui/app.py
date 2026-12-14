@@ -24,16 +24,17 @@ from PySide6.QtWidgets import (
 
 from opendenovo import __version__
 from opendenovo.gui import settings
+from opendenovo.gui.about_page import AboutPage
 from opendenovo.gui.context import CapabilityStore
 from opendenovo.gui.dashboard import DashboardPage
 from opendenovo.gui.icons import make_icon
 from opendenovo.gui.jobs import JobRunner
 from opendenovo.gui.model import ConfigModel
 from opendenovo.gui.readiness import blocking_problems
+from opendenovo.gui.report_page import ReportPage
 from opendenovo.gui.results_page import ResultsPage
 from opendenovo.gui.runs_page import RunsBridge, RunsPage
 from opendenovo.gui.theme import ThemeManager
-from opendenovo.gui.widgets import label
 from opendenovo.gui.workflow_page import WorkflowPage
 from opendenovo.service import ConfigInvalid
 from opendenovo.service.runs import RunManager, RunRecord
@@ -47,17 +48,6 @@ PAGES = (
     ("report", "report", "Report"),
     ("about", "about", "About"),
 )
-
-
-class _Placeholder(QWidget):
-    def __init__(self, title: str, text: str) -> None:
-        super().__init__()
-        self.setObjectName("page")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 24, 28, 24)
-        lay.addWidget(label(title, h1=True))
-        lay.addWidget(label(text, muted=True))
-        lay.addStretch(1)
 
 
 class MainWindow(QMainWindow):
@@ -87,17 +77,15 @@ class MainWindow(QMainWindow):
         self.run_page = RunsPage(self.bridge)
         self.run_page.open_results.connect(self._open_campaign)
         self.results_page = ResultsPage(self.model)
+        self.report_page = ReportPage()
+        self.about_page = AboutPage()
         self.pages: dict[str, QWidget] = {
             "dashboard": self.dashboard,
             "workflow": self.editor,
             "runs": self.run_page,
             "results": self.results_page,
-            "report": _Placeholder(
-                "Report", "A Word report of a finished run appears here."
-            ),
-            "about": _Placeholder(
-                "About", "Guide, best settings and references appear here."
-            ),
+            "report": self.report_page,
+            "about": self.about_page,
         }
         self.stack = QStackedWidget()
         for key, _icon, _caption in PAGES:
@@ -161,6 +149,13 @@ class MainWindow(QMainWindow):
             self.results_page.suggest_default_folder()
         if key == "dashboard":
             self.dashboard.refresh()
+        if key == "report":
+            self.report_page.set_folder(
+                self.results_page.folder() or settings.workspace()
+            )
+            chosen = self.results_page.selected_path()
+            if chosen:
+                self.report_page.select_run(chosen)
 
     def _quick_start(self, pdb: str) -> None:
         self.editor.target_page.pdb.setText(pdb)
@@ -208,6 +203,7 @@ class MainWindow(QMainWindow):
         for chart_owner in (self.dashboard,):
             chart_owner.update()
         self.dashboard.chart.update()
+        self.about_page.restyle()
 
     # ------------------------------------------------------------------ menu
     def _build_menu(self) -> None:

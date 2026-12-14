@@ -166,6 +166,15 @@ class ResultsPage(QWidget):
         if chosen:
             self.set_folder(chosen)
 
+    def folder(self) -> Path | None:
+        """The folder being browsed (a workspace or a single run)."""
+        return self._folder
+
+    def selected_path(self) -> str | None:
+        """Folder of the selected run, if any."""
+        campaign = self._selected_campaign()
+        return str(campaign["path"]) if campaign else None
+
     def suggest_default_folder(self) -> None:
         if self._folder is None:
             out = Path(str(self.model.get("output_dir", "outputs"))).expanduser()

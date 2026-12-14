@@ -37,6 +37,10 @@ sbdd = [
 ]
 gui = [
     "PySide6>=6.6.0",
+    "python-docx>=1.1.0",
+]
+report = [
+    "python-docx>=1.1.0",
 ]
 triage = [
     "aizynthfinder>=4.0.0",
@@ -71,6 +75,9 @@ ignore = []
 "src/opendenovo/gui/*" = ["E501"]
 "src/opendenovo/service/recommendations.py" = ["E501"]
 "src/opendenovo/service/figures.py" = ["E501"]  # User-facing text.
+"src/opendenovo/service/report.py" = ["E501"]  # Report prose and citations.
+"src/opendenovo/service/guide.py" = ["E501"]  # Guide prose.
+"tests/test_report.py" = ["E501"]
 "tests/test_gui*.py" = ["E501", "F811"]  # F811: fixture imported from test_viewer_scene
 "tests/test_interactions.py" = ["E501"]  # PDB columns.
 
