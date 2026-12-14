@@ -7,6 +7,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -101,6 +102,7 @@ class IntEditor(Editor):
         if field.get("unit"):
             self.spin.setSuffix(f" {field['unit']}")
         self.spin.setMinimumWidth(110)
+        self.spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus)
         self._row.addWidget(self.spin)
         self._row.addStretch(1)
         self.spin.valueChanged.connect(self.valueChanged)
@@ -125,6 +127,7 @@ def _make_float_spin(field: dict[str, Any]) -> QDoubleSpinBox:
     if field.get("unit"):
         spin.setSuffix(f" {field['unit']}")
     spin.setMinimumWidth(110)
+    spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus)
     return spin
 
 

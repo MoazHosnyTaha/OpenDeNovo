@@ -11,6 +11,16 @@ Typical flow of a front-end:
   :func:`prepare_structure`.
 """
 
+from opendenovo.service.recommendations import (
+    Context,
+    Option,
+    Recommendation,
+    WorkflowInfo,
+    recommend,
+    recommended_config,
+    suggest_workflow,
+    workflow_steps,
+)
 from opendenovo.service.results import (
     depict_smiles,
     list_campaigns,
@@ -37,9 +47,19 @@ from opendenovo.service.schema import (
     default_config,
     validate_config,
 )
+from opendenovo.service.summary import describe_config
 from opendenovo.service.targets import inspect_structure, prepare_structure
 
 __all__ = [
+    "Context",
+    "Option",
+    "Recommendation",
+    "WorkflowInfo",
+    "describe_config",
+    "recommend",
+    "recommended_config",
+    "suggest_workflow",
+    "workflow_steps",
     "FIELD_META",
     "BackgroundJob",
     "ConfigInvalid",

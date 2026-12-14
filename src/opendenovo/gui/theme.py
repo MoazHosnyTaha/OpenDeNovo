@@ -144,6 +144,11 @@ QGroupBox::title {{
     subcontrol-origin: margin; left: 14px; padding: 0 6px; color: {p.accent};
 }}
 QCheckBox {{ background: transparent; color: {p.text}; spacing: 8px; }}
+QCheckBox::indicator {{
+    width: 16px; height: 16px; border-radius: 4px;
+    border: 2px solid {p.muted}; background: {p.surface};
+}}
+QCheckBox::indicator:checked {{ background: {p.accent}; border-color: {p.accent}; }}
 QProgressBar {{
     background: {p.surface2}; border: none; border-radius: 7px; height: 14px;
     text-align: center; color: {p.text};

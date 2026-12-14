@@ -21,6 +21,7 @@ from opendenovo.gui import (
     settings,  # noqa: E402
 )
 from opendenovo.gui.app import PAGES, MainWindow  # noqa: E402
+from opendenovo.gui.choices import ChoiceRow  # noqa: E402
 from opendenovo.gui.dashboard import DashboardPage  # noqa: E402
 from opendenovo.gui.forms import SectionForm  # noqa: E402
 from opendenovo.gui.icons import ICON_NAMES, make_pixmap  # noqa: E402
@@ -56,6 +57,14 @@ def _isolated_settings(
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_real_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The window probes the computer in the background; keep tests fast and fixed."""
+    monkeypatch.setattr(
+        "opendenovo.gui.context.detect_capabilities", lambda *a, **k: _caps()
+    )
+
+
 @pytest.fixture(scope="session")
 def app() -> Iterator[QApplication]:
     instance = QApplication.instance() or QApplication([])
@@ -87,6 +96,23 @@ def _lbdd(tmp_path: Path) -> dict[str, Any]:
     ]
     data["triage"]["top_k_report"] = 5
     return data
+
+
+def _caps(**kw: Any) -> Capabilities:
+    base: dict[str, Any] = {
+        "cuda": False,
+        "gpu_name": None,
+        "unidock": None,
+        "obabel": None,
+        "gnina": None,
+        "plip": None,
+        "aizynthcli": None,
+        "reinvent": None,
+        "reinvent_prior": None,
+        "roshambo": False,
+    }
+    base.update(kw)
+    return Capabilities(**base)
 
 
 def _section(model: ConfigModel, sid: str) -> SectionForm:
@@ -192,16 +218,64 @@ def test_nullable_and_json_editors(app: QApplication) -> None:
 def test_form_edits_flow_to_the_model_and_back(app: QApplication) -> None:
     model = ConfigModel()
     form = _section(model, "generator")
-    label, steps, field = form.rows["generator.n_steps"]
-    assert steps.value() == model.get("generator.n_steps")
-    steps.spin.setValue(77)
-    assert model.get("generator.n_steps") == 77
-    model.set("generator.n_steps", 12)  # Programmatic change shows in the widget.
-    assert steps.value() == 12
+    label, memory, field = form.rows["generator.scaffold_memory_limit"]
+    assert memory.value() == model.get("generator.scaffold_memory_limit")
+    memory.spin.setValue(9)
+    assert model.get("generator.scaffold_memory_limit") == 9
+    model.set("generator.scaffold_memory_limit", 4)  # Programmatic change shows too.
+    assert memory.value() == 4
     model.load(
-        {**model.snapshot(), "generator": {**model.get("generator"), "n_steps": 5}}
+        {
+            **model.snapshot(),
+            "generator": {**model.get("generator"), "scaffold_memory_limit": 3},
+        }
     )
-    assert steps.value() == 5
+    assert memory.value() == 3
+
+
+def test_guided_rows_pick_options_custom_values_and_mark_the_recommendation(
+    app: QApplication,
+) -> None:
+    model = ConfigModel()
+    model.set("generator.engine", "genetic_brics")
+    form = _section(model, "generator")
+    _, steps, _ = form.rows["generator.n_steps"]
+    assert isinstance(steps, ChoiceRow)
+    labels = [b.text() for b in steps._buttons.buttons()]
+    assert labels[:2] == ["Quick (5)", "★ Standard (30)"] and labels[-1] == "Custom…"
+    steps._buttons.button(2).click()  # Thorough (100)
+    assert model.get("generator.n_steps") == 100 and steps.custom_editor.isHidden()
+    assert "Recommended" in steps.note.text() and not steps.is_recommended()
+    steps.use_recommended()
+    assert model.get("generator.n_steps") == 30 and steps.is_recommended()
+    assert "★ Recommended:" in steps.note.text()
+
+    steps._buttons.button(steps._custom_id).click()  # Custom: type any number.
+    steps.custom_editor.spin.setValue(321)
+    assert model.get("generator.n_steps") == 321
+    model.set("generator.n_steps", 100)
+    assert steps._buttons.checkedId() == 2  # A matching value selects the option again.
+    model.set("generator.n_steps", 77)
+    assert (
+        steps._buttons.checkedId() == steps._custom_id
+        and steps.custom_editor.value() == 77
+    )
+
+    model.set("generator.engine", "reinvent4")  # Different engine, different options.
+    labels = [b.text() for b in steps._buttons.buttons()]
+    assert labels[0] == "Quick (20)" and "★ Standard (100)" in labels
+    assert model.get("generator.n_steps") == 77  # The user's value is kept.
+
+
+def test_guided_bool_rows_use_yes_no(app: QApplication) -> None:
+    model = ConfigModel()
+    form = _section(model, "triage")
+    _, gnina, _ = form.rows["triage.run_gnina"]
+    assert isinstance(gnina, ChoiceRow)
+    gnina._buttons.button(0).click()
+    assert model.get("triage.run_gnina") is True
+    gnina._buttons.button(1).click()
+    assert model.get("triage.run_gnina") is False
 
 
 def test_form_shows_validation_errors_next_to_the_field(app: QApplication) -> None:
@@ -263,45 +337,140 @@ def test_scoring_page_adds_removes_and_reports_errors(app: QApplication) -> None
 
 
 # --------------------------------------------------------------------- main app
-def test_main_window_editor_mode_and_title(
+def test_main_window_workflow_mode_and_title(
     app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     win = MainWindow()
-    ed = win.editor
-    keys = ["target", "project", "prep", "sbdd", "lbdd", "generator", "triage"]
-    assert all(k in ed._page_index for k in keys + ["scoring"])
-    assert ed.nav.count() == 8
-    sbdd_item = ed.nav.item(ed._page_index["sbdd"])
-    lbdd_item = ed.nav.item(ed._page_index["lbdd"])
-    assert sbdd_item.flags() & sbdd_item.flags().ItemIsEnabled
-    ed.mode_box.setCurrentIndex(ed.mode_box.findData("lbdd"))
-    assert win.model.mode == "lbdd"
-    assert not (sbdd_item.flags() & sbdd_item.flags().ItemIsEnabled)
-    assert lbdd_item.flags() & lbdd_item.flags().ItemIsEnabled
+    wf = win.editor
+    assert wf.currentIndex() == 0  # Chooser first.
+    wf.chooser.cards["lbdd"].button.click()
+    assert wf.in_wizard and win.model.mode == "lbdd" and wf.current_step == "setup"
+    assert wf._step_ids == [
+        "setup",
+        "target",
+        "references",
+        "generator",
+        "objectives",
+        "filters",
+        "review",
+    ]
     assert "*" in win.windowTitle()
+    wf.model.set_mode("hybrid")
+    assert "docking" in wf._step_ids and "references" in wf._step_ids
 
     win.model.set("generator.n_steps", 0)
     assert "problem" in win._summary.text()
-    assert ed.nav.item(ed._page_index["generator"]).text().startswith("✖")
+    gen_row = wf._step_ids.index("generator")
+    assert wf.nav.item(gen_row).text().startswith("✖")
     win.model.set("generator.n_steps", 5)
-    assert not ed.nav.item(ed._page_index["generator"]).text().startswith("✖")
+    assert not wf.nav.item(gen_row).text().startswith("✖")
 
     win.show()
-    mutation = ed.forms["generator"].rows["generator.mutation_rate"][1]
+    mutation = wf.forms["generator"].rows["generator.mutation_rate"][1]
     assert mutation.isHidden()
-    ed.advanced.setChecked(True)
+    wf.advanced.setChecked(True)
     assert not mutation.isHidden()
 
     saved = tmp_path / "c.yaml"
     win.model.save_file(saved)
     other = MainWindow()
-    assert other.open_file(saved) and other.model.mode == "lbdd"
+    assert other.open_file(saved) and other.model.mode == "hybrid"
+    assert other.editor.in_wizard and other.editor.current_step == "review"
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
     assert not other.open_file(tmp_path / "nope.yaml")
     win.model.dirty = False
     other.model.dirty = False
     win.close()
     other.close()
+
+
+def test_choosing_a_workflow_applies_the_recommendations_for_this_computer(
+    app: QApplication,
+) -> None:
+    win = MainWindow()
+    win.store.set(_caps(cuda=True, reinvent="/r", unidock="/u", obabel="/o"))
+    wf = win.editor
+    wf.chooser.cards["hybrid"].button.click()
+    assert win.model.get("device") == "cuda"
+    assert win.model.get("generator.engine") == "reinvent4"
+    assert win.model.get("generator.n_steps") == 100  # Standard for REINVENT.
+    assert win.model.get("sbdd.exhaustiveness") == 8
+
+    wf.show_chooser()  # A second pick does not overwrite what the user may have set.
+    win.model.set("generator.n_steps", 123)
+    wf.chooser.cards["lbdd"].button.click()
+    assert win.model.get("generator.n_steps") == 123
+    win.model.dirty = False
+    win.close()
+
+
+def test_workflow_cards_show_the_recommendation_and_missing_tools(
+    app: QApplication,
+) -> None:
+    win = MainWindow()
+    chooser = win.editor.chooser
+    win.store.set(_caps(unidock="/u", obabel="/o"))
+    chooser.set_context(win.store.context())
+    assert "Recommended" in chooser.cards["hybrid"].badge.text()
+    assert (
+        chooser.cards["lbdd"].badge.isHidden()
+        or chooser.cards["lbdd"].badge.text() == ""
+    )
+    win.store.set(_caps())  # No docking tools.
+    chooser.set_context(win.store.context())
+    assert chooser.cards["sbdd"].badge.text() == "Needs setup"
+    assert "Uni-Dock" in chooser.cards["sbdd"].reason.text()
+    assert "Recommended" in chooser.cards["lbdd"].badge.text()
+    win.model.dirty = False
+    win.close()
+
+
+def test_wizard_navigation_use_recommended_and_review_gate(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[int] = []
+    monkeypatch.setattr(MainWindow, "_start_run", lambda self: started.append(1))
+    win = MainWindow()
+    wf = win.editor
+    wf.chooser.cards["lbdd"].button.click()
+    assert not wf.back_btn.isEnabled()
+    seen = []
+    for _ in range(len(wf._step_ids) - 1):
+        seen.append(wf.current_step)
+        wf.next_btn.click()
+    assert wf.current_step == "review" and seen[0] == "setup"
+    assert wf.next_btn.isHidden() and wf.back_btn.isEnabled()
+    assert not wf.review.start_btn.isEnabled()  # Reference file missing.
+    assert "reference_ligands_path" in wf.review.problems.text()
+
+    win.model.load(_lbdd(tmp_path))
+    wf.show_wizard("review")
+    assert wf.review.start_btn.isEnabled() and "Ready" in wf.review.problems.text()
+    wf.review.start_btn.click()
+    assert started == [1]
+
+    wf.show_step("generator")
+    win.model.set("generator.n_steps", 77)
+    wf.steps["generator"].use_recommended()
+    assert win.model.get("generator.n_steps") == 30
+    wf.back_btn.click()
+    assert wf.current_step == "references"
+    win.model.dirty = False
+    win.close()
+
+
+def test_quick_start_and_dashboard_workflow_shortcut_open_the_wizard(
+    app: QApplication,
+) -> None:
+    win = MainWindow()
+    win.dashboard.quick_start.emit("1AQ1")
+    assert win.stack.currentWidget() is win.editor and win.editor.in_wizard
+    assert win.editor.current_step == "target"
+    assert win.editor.target_page.pdb.text() == "1AQ1"
+    win.dashboard.choose_workflow.emit("lbdd")
+    assert win.model.mode == "lbdd" and win.editor.current_step == "setup"
+    win.model.dirty = False
+    win.close()
 
 
 def test_rail_navigates_between_pages_and_shows_one_active(app: QApplication) -> None:
@@ -395,17 +564,6 @@ def test_dashboard_with_an_empty_workspace_does_not_fail(
     page = DashboardPage()
     assert page.t_runs.value.text() == "0" and not page.chart.has_data()
     assert page.t_dock.value.text() == "–"
-
-
-def test_main_window_dashboard_actions_route_to_pages(app: QApplication) -> None:
-    win = MainWindow()
-    win.dashboard.quick_start.emit("1AQ1")
-    assert win.stack.currentWidget() is win.editor
-    assert win.editor.target_page.pdb.text() == "1AQ1"
-    win.dashboard.choose_workflow.emit("sbdd")
-    assert win.model.mode == "sbdd"
-    win.model.dirty = False
-    win.close()
 
 
 def test_icons_draw_for_every_name_and_reject_unknown(app: QApplication) -> None:

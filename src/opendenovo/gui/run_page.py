@@ -29,7 +29,7 @@ def blocking_problems(report: ValidationReport) -> list[str]:
     blockers = [f"{p.path or 'config'}: {p.message}" for p in report.errors]
     for p in report.warnings:
         missing = "no file chosen" in p.message or "not found" in p.message
-        if missing and p.path.endswith("_path"):
+        if missing and p.path.endswith(("_path", "_executable")):
             blockers.append(f"{p.path}: {p.message}")
     return blockers
 
