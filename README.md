@@ -66,8 +66,11 @@ runs/parp1/
   config.yaml          # the exact config used (re-run with `opendenovo run`)
   target/              # receptor_clean.pdb, receptor_prepared.pdbqt, cocrystal_ligand.sdf
   references/          # known_actives.smi, generator_seeds.smi, shape_references.sdf
-  generation/          # generated_molecules.csv, run_summary.json
-  triage/              # triaged_hits.csv, triage_report.html
+  generation/          # generated_molecules.csv, run_summary.json,
+                       # docked_poses/ (one PDBQT per molecule, named by SMILES hash)
+  triage/              # triaged_hits.csv (incl. docking_affinity, pose_path),
+                       # triaged_hits.sdf (docked poses, Docking_Affinity_kcal_mol),
+                       # triage_report.html
 ```
 
 ## Building a GUI on top

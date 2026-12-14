@@ -535,11 +535,13 @@ class AutoDesigner:
         use_gnina = bool(caps.gnina) and mode in ("sbdd", "hybrid")
         use_plip = bool(caps.plip) and use_gnina
         triage_notes = []
-        triage_notes.append(
-            "GNINA CNN re-docking"
-            if use_gnina
-            else "GNINA skipped (not installed or no docking)"
-        )
+        if use_gnina:
+            gnina_note = "GNINA CNN re-docking"
+        elif not caps.gnina:
+            gnina_note = "GNINA skipped (not installed)"
+        else:
+            gnina_note = "GNINA skipped (ligand-based mode has no docked poses)"
+        triage_notes.append(gnina_note)
         triage_notes.append("PLIP profiling" if use_plip else "PLIP skipped")
         triage_notes.append("retrosynthesis skipped (needs an AiZynthFinder config)")
         self._decide("triage", "; ".join(triage_notes), "Based on installed tools.")

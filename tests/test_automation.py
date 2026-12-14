@@ -403,3 +403,28 @@ def test_cli_doctor_and_version(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0
+
+
+def test_triage_note_names_the_real_reason_gnina_is_skipped(
+    fake_http: FakeHttp,
+    tmp_path: Path,
+    stub_pdbqt: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(AutoDesigner, "_preflight_docking", lambda *_a, **_k: -9.0)
+    docking_only = _caps(unidock="/fake/unidock", obabel="/fake/obabel")
+    result = AutoDesigner(
+        _fast_request(tmp_path), http=fake_http, capabilities=docking_only
+    ).plan_only()
+    note = {d.name: d.value for d in result.decisions}["triage"]
+    assert "GNINA skipped (not installed)" in note and "no docking" not in note
+
+
+def test_triage_note_for_ligand_based_mode_with_gnina_installed(
+    fake_http: FakeHttp, tmp_path: Path
+) -> None:
+    result = AutoDesigner(
+        _fast_request(tmp_path), http=fake_http, capabilities=_caps(gnina="/g")
+    ).plan_only()
+    note = {d.name: d.value for d in result.decisions}["triage"]
+    assert "ligand-based mode has no docked poses" in note
