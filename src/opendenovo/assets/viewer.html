@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>OpenDeNovo 3D viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #ffffff; }
+  #v { position: absolute; inset: 0; }
+</style>
+%%LIB%%
+</head>
+<body>
+<div id="v"></div>
+<script>
+const COLORS = { hbond: "#0072B2", hydrophobic: "#8a8f98", pi_stack: "#009E73", salt_bridge: "#CC79A7" };
+const NAMES = { hbond: "Hydrogen bond", hydrophobic: "Hydrophobic contact", pi_stack: "π-stacking", salt_bridge: "Salt bridge" };
+let viewer = null, scene = null;
+let state = { protein: true, surface: false, cocrystal: true, labels: true, distances: true,
+              hbond: true, hydrophobic: true, pi_stack: true, salt_bridge: true, bg: "#ffffff" };
+let surfaceId = null;
+
+function init() {
+  if (viewer) return;
+  viewer = $3Dmol.createViewer(document.getElementById("v"), { backgroundColor: state.bg });
+}
+
+function draw() {
+  init();
+  viewer.removeAllModels(); viewer.removeAllShapes(); viewer.removeAllLabels(); viewer.removeAllSurfaces();
+  surfaceId = null;
+  if (!scene) { viewer.render(); return; }
+  const lineColor = state.bg === "#ffffff" ? "#222222" : "#e6e9f2";
+
+  const rec = viewer.addModel(scene.receptor, scene.receptor_format);
+  if (state.protein) {
+    rec.setStyle({}, { cartoon: { color: "#c9ced8", opacity: 0.55 } });
+    scene.pocket.forEach(function (r) {
+      rec.setStyle({ chain: r[0], resi: r[1] },
+        { cartoon: { color: "#c9ced8", opacity: 0.55 },
+          stick: { radius: 0.09, colorscheme: { prop: "elem", map: { C: "#9aa3b2", N: "#3b6fd1", O: "#d1495b", S: "#d4a017" } } } });
+    });
+  }
+  if (scene.cocrystal && state.cocrystal) {
+    const ghost = viewer.addModel(scene.cocrystal, "sdf");
+    ghost.setStyle({}, { stick: { radius: 0.1, color: "#E69F00", opacity: 0.45 } });
+  }
+  const lig = viewer.addModel(scene.ligand, "sdf");
+  lig.setStyle({ not: { elem: "H" } }, { stick: { radius: 0.17, colorscheme: { prop: "elem", map: { C: "#4f46e5", N: "#3b6fd1", O: "#d1495b", S: "#d4a017", F: "#3ba55d", Cl: "#3ba55d", Br: "#a0522d" } } } });
+
+  const shown = {};
+  scene.interactions.forEach(function (it) {
+    if (!state[it.kind]) return;
+    viewer.addCylinder({ start: { x: it.a[0], y: it.a[1], z: it.a[2] }, end: { x: it.b[0], y: it.b[1], z: it.b[2] },
+      radius: 0.05, color: COLORS[it.kind], dashed: true, dashLength: 0.25, gapLength: 0.18, fromCap: 1, toCap: 1 });
+    if (state.distances) {
+      viewer.addLabel(it.distance.toFixed(1) + " Å", { position: { x: (it.a[0] + it.b[0]) / 2, y: (it.a[1] + it.b[1]) / 2, z: (it.a[2] + it.b[2]) / 2 },
+        fontSize: 11, fontColor: COLORS[it.kind], backgroundOpacity: 0.0, showBackground: false });
+    }
+    shown[it.residue] = it;
+  });
+  if (state.labels) {
+    Object.keys(shown).forEach(function (res) {
+      const it = shown[res];
+      viewer.addLabel(it.resname + it.resnum, { position: { x: it.b[0], y: it.b[1], z: it.b[2] }, fontSize: 12, fontColor: lineColor,
+        backgroundColor: state.bg, backgroundOpacity: 0.65, borderThickness: 0, inFront: true });
+    });
+  }
+  if (state.surface && state.protein) {
+    surfaceId = viewer.addSurface($3Dmol.SurfaceType.VDW, { color: "#c9ced8", opacity: 0.35 }, { model: rec });
+  }
+  viewer.zoomTo({ model: lig });
+  viewer.zoom(0.6);
+  viewer.render();
+}
+
+window.setScene = function (s, keepView) {
+  scene = s;
+  if (keepView && viewer) { const v = viewer.getView(); draw(); viewer.setView(v); viewer.render(); }
+  else draw();
+};
+window.setOption = function (name, value) {
+  state[name] = value;
+  if (name === "bg") { init(); viewer.setBackgroundColor(value); }
+  const v = viewer ? viewer.getView() : null;
+  draw();
+  if (v) { viewer.setView(v); viewer.render(); }
+};
+window.resetView = function () { if (viewer && scene) { viewer.zoomTo({ model: viewer.getModel(viewer.selectedModels ? 0 : 0) }); viewer.zoom(0.6); viewer.render(); } };
+window.pngURI = function () { return viewer ? viewer.pngURI() : ""; };
+window.legend = function () { return NAMES; };
+window.addEventListener("resize", function () { if (viewer) { viewer.resize(); viewer.render(); } });
+%%SCENE%%
+</script>
+</body>
+</html>

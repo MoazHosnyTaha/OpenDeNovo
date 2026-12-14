@@ -69,8 +69,10 @@ ignore = []
 [tool.ruff.lint.per-file-ignores]
 # Qt user-interface text is easier to read on one line.
 "src/opendenovo/gui/*" = ["E501"]
-"src/opendenovo/service/recommendations.py" = ["E501"]  # User-facing text.
-"tests/test_gui*.py" = ["E501"]
+"src/opendenovo/service/recommendations.py" = ["E501"]
+"src/opendenovo/service/figures.py" = ["E501"]  # User-facing text.
+"tests/test_gui*.py" = ["E501", "F811"]  # F811: fixture imported from test_viewer_scene
+"tests/test_interactions.py" = ["E501"]  # PDB columns.
 
 [tool.ruff.format]
 quote-style = "double"

@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from test_viewer_scene import run_with_pose  # noqa: F401
+
 pytest.importorskip("PySide6.QtWidgets")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -914,3 +916,170 @@ def test_gui_launcher_is_wired_into_the_cli(monkeypatch: pytest.MonkeyPatch) -> 
     assert cli.main(["gui"]) == 0 and called == [[]]
     cfg = Path("x.yaml")
     assert cli.main(["gui", str(cfg)]) == 0 and called[-1] == [str(cfg)]
+
+
+# ---------------------------------------------------------------------- figures
+def _finished_run(tmp_path: Path) -> Path:
+    from opendenovo.service import run_config
+
+    data = _lbdd(tmp_path)
+    data["generator"]["n_steps"] = 4
+    run_config(data, None)
+    return tmp_path / "run"
+
+
+def test_figures_tab_lists_figures_previews_and_exports(
+    app: QApplication, tmp_path: Path
+) -> None:
+    folder = _finished_run(tmp_path)
+    page = ResultsPage(ConfigModel())
+    page.set_folder(tmp_path)
+    assert page.campaigns.rowCount() == 1
+    assert page.figures.data is None  # Nothing is drawn until the tab is opened.
+
+    page.tabs.setCurrentWidget(page.figures)
+    panel = page.figures
+    assert panel.data is not None and panel.data.folder == folder
+    ids = panel.available_ids()
+    assert {"score_progression", "funnel", "top_grid"} <= set(ids)
+    assert "docking_distribution" not in ids
+    assert panel.current == ids[0] and panel.preview.has_image()
+    assert panel.caption.text() and panel.save_btn.isEnabled()
+
+    panel.select("funnel")
+    assert panel.current == "funnel" and panel.title.text() == "Filter funnel"
+    out = panel.save_current(tmp_path / "f.png", dpi=100)
+    assert out.read_bytes().startswith(b"\x89PNG")
+    panel.format_box.setCurrentText("PDF")
+    assert not panel.dpi_box.isEnabled()
+    files = panel.export_everything(tmp_path / "all")
+    assert len(files) == len(ids) and all(f.suffix == ".pdf" for f in files)
+
+    # Greyed-out figures explain themselves.
+    unavailable = [
+        panel.listing.item(i)
+        for i in range(panel.listing.count())
+        if "n/a" in panel.listing.item(i).text()
+    ]
+    assert unavailable and "Not available" in unavailable[0].toolTip()
+
+
+def test_figures_tab_handles_a_folder_without_results(
+    app: QApplication, tmp_path: Path
+) -> None:
+    from opendenovo.gui.figures_panel import FiguresPanel
+
+    panel = FiguresPanel()
+    panel.set_run(tmp_path)
+    assert panel.available_ids() == [] and not panel.save_btn.isEnabled()
+    assert not panel.export_all_btn.isEnabled()
+    panel.set_run(None)
+    assert "Choose a finished run" in panel.caption.text()
+
+
+# -------------------------------------------------------------------- 3D viewer
+def _viewer_hits(rows: int = 2) -> dict[str, Any]:
+    from test_viewer_scene import SMILES
+
+    return {
+        "rows": [
+            {
+                "canonical_smiles": SMILES,
+                "raw_score": 1.0 - 0.1 * i,
+                "docking_affinity": -7.0 - i,
+            }
+            for i in range(rows)
+        ]
+    }
+
+
+def test_viewer_lists_hits_and_shows_their_interactions(
+    app: QApplication,
+    tmp_path: Path,
+    run_with_pose: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from opendenovo.gui import viewer3d
+
+    monkeypatch.setattr(viewer3d, "load_hits", lambda *a, **k: _viewer_hits())
+    monkeypatch.setattr(viewer3d.Viewer3D, "_ensure_web", lambda self: False)
+    folder, _ = run_with_pose
+    view = viewer3d.Viewer3D()
+    assert not view.png_btn.isEnabled()
+    view.set_run(folder)
+    assert view.hit_count() == 2 and view.listing.count() == 2
+    assert (
+        view.scene is not None
+        and view.table.rowCount() == len(view.scene["interactions"]) > 0
+    )
+    assert "kcal/mol" in view.listing.item(0).text()
+    assert "Salt bridge × 1" in view.energy.text() and view.html_btn.isEnabled()
+
+    page = view.save_html(tmp_path / "pose.html")
+    assert "setScene(" in page.read_text(encoding="utf-8")
+    import base64
+
+    out = view.save_png_data(
+        "data:image/png;base64," + base64.b64encode(b"\x89PNGx").decode(),
+        tmp_path / "p.png",
+    )
+    assert out.read_bytes() == b"\x89PNGx"
+    view.set_run(None)
+    assert view.scene is None and not view.html_btn.isEnabled()
+
+
+def test_viewer_explains_why_there_is_nothing_to_show(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opendenovo.gui import viewer3d
+
+    monkeypatch.setattr(viewer3d.Viewer3D, "_ensure_web", lambda self: False)
+    view = viewer3d.Viewer3D()
+    view.set_run(tmp_path)  # No protein structure in this folder.
+    assert "no protein" in view.message.text().lower() and view.listing.count() == 0
+
+
+def test_results_page_opens_the_viewer_lazily(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opendenovo.gui import viewer3d
+
+    monkeypatch.setattr(viewer3d.Viewer3D, "_ensure_web", lambda self: False)
+    folder = _finished_run(tmp_path)
+    page = ResultsPage(ConfigModel())
+    page.set_folder(tmp_path)
+    assert page.viewer.folder is None  # Not loaded until its tab is opened.
+    page.tabs.setCurrentWidget(page.viewer)
+    assert page.viewer.folder == folder
+    assert "no protein" in page.viewer.message.text().lower()  # A ligand-based run.
+
+
+@pytest.mark.skipif(
+    not os.environ.get("OPENDENOVO_TEST_WEBENGINE"),
+    reason="starts Chromium; set OPENDENOVO_TEST_WEBENGINE=1 to run",
+)
+def test_viewer_page_loads_in_webengine(app: QApplication) -> None:
+    import time
+
+    from PySide6.QtCore import QUrl
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+
+    from opendenovo.service.viewer import ASSETS, viewer_html
+
+    web = QWebEngineView()
+    done: list[bool] = []
+    web.loadFinished.connect(done.append)
+    web.setHtml(viewer_html(None), QUrl.fromLocalFile(str(ASSETS) + "/"))
+    end = time.time() + 40
+    while not done and time.time() < end:
+        app.processEvents()
+        time.sleep(0.05)
+    assert done == [True]
+    result: list[str] = []
+    web.page().runJavaScript(
+        "typeof $3Dmol + ' ' + typeof window.setScene", result.append
+    )
+    while not result and time.time() < end:
+        app.processEvents()
+        time.sleep(0.05)
+    assert result == ["object function"]
