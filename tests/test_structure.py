@@ -221,3 +221,28 @@ def test_ligand_smiles_uniprot_and_chembl(fake_http: FakeHttp) -> None:
 def test_chembl_failure_raises_lookup_failed() -> None:
     with pytest.raises(LookupFailed):
         fetch_chembl_actives("P00001", client=FakeHttp(fail_chembl=True))
+
+
+class _Chemcomp:
+    def __init__(self, descriptor: dict[str, str]) -> None:
+        self.descriptor = descriptor
+
+    def get(self, url: str) -> bytes:
+        import json
+
+        return json.dumps({"rcsb_chem_comp_descriptor": self.descriptor}).encode()
+
+
+def test_chemcomp_smiles_matches_real_api_capitalisation_and_prefers_stereo() -> None:
+    both = _Chemcomp({"SMILES": "CC(N)C(=O)O", "SMILES_stereo": "C[C@H](N)C(=O)O"})
+    assert fetch_ligand_smiles("ALA", both) == "C[C@H](N)C(=O)O"
+    assert fetch_ligand_smiles("ALA", _Chemcomp({"SMILES": "CCO"})) == "CCO"
+    # Lower-case spelling keeps working.
+    assert fetch_ligand_smiles("ALA", _Chemcomp({"smiles": "CCO"})) == "CCO"
+
+
+def test_chemcomp_without_a_valid_smiles_raises_lookup_failed() -> None:
+    with pytest.raises(LookupFailed):
+        fetch_ligand_smiles("XXX", _Chemcomp({"InChI": "InChI=1S/..."}))
+    with pytest.raises(LookupFailed):
+        fetch_ligand_smiles("XXX", _Chemcomp({"SMILES": "not_a_smiles"}))

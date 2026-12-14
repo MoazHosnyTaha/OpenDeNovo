@@ -431,3 +431,24 @@ def test_triage_runner_picks_up_default_pose_directory(tmp_path: Path) -> None:
     assert TriageRunner(cfg).poses_dir == cfg.output_dir / DOCKED_POSES_DIRNAME
     explicit = tmp_path / "elsewhere"
     assert TriageRunner(cfg, poses_dir=explicit).poses_dir == explicit
+
+
+# ------------------------------------------------- RDKit console noise from prepare()
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_invalid_molecules_are_rejected_without_rdkit_console_noise(
+    n_jobs: int, capfd: pytest.CaptureFixture[str]
+) -> None:
+    bad = [
+        "c1cccc1",
+        "c1ccccc1N(C)(C)(C)C",
+        "not_a_smiles",
+        "C1CC",
+    ]  # Can't kekulize etc.
+    good = ["CCO", "c1ccccc1O", "CC(=O)N", "CCN"]
+    prepared = MoleculePreparer().prepare_batch(bad + good, n_jobs=n_jobs)
+    assert [r.passed for r in prepared[:4]] == [False] * 4
+    assert all(r.rejection_reason for r in prepared[:4])
+    captured = capfd.readouterr()
+    text = captured.out + captured.err
+    assert "kekulize" not in text.lower() and "Parse Error" not in text
+    assert "Explicit valence" not in text
